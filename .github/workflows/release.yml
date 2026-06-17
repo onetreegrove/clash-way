@@ -1,0 +1,74 @@
+name:Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    runs-on: macos-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 10.27.0
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'pnpm'
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Cache Cargo dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download Mihomo Sidecars
+        run: |
+          mkdir -p src-tauri/bin
+          # 下载 x86_64 平台内核并校验
+          curl -LSfs -o src-tauri/bin/mihomo-x86_64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-v1.18.9.gz
+          gunzip -f src-tauri/bin/mihomo-x86_64-apple-darwin.gz
+          echo "0487215f2a7651731d88a2a8b3af3b9089bc49b7d2eabeeb41009c3a132179ad  src-tauri/bin/mihomo-x86_64-apple-darwin" | shasum -a 256 -c -
+          chmod +x src-tauri/bin/mihomo-x86_64-apple-darwin
+
+          # 下载 aarch64 平台内核并校验
+          curl -LSfs -o src-tauri/bin/mihomo-aarch64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-arm64-v1.18.9.gz
+          gunzip -f src-tauri/bin/mihomo-aarch64-apple-darwin.gz
+          echo "909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907  src-tauri/bin/mihomo-aarch64-apple-darwin" | shasum -a 256 -c -
+          chmod +x src-tauri/bin/mihomo-aarch64-apple-darwin
+
+      - name: Build Tauri Application
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: 'Clash Way v__VERSION__'
+          releaseBody: 'Clash Way macOS Tauri release.'
+          releaseDraft: true
+          prerelease: false
+          args: '--target universal-apple-darwin'
