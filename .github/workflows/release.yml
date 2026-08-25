@@ -1,23 +1,42 @@
-name:Release
+name: Release
 
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to package and publish
+        required: true
+        type: string
+
+permissions:
+  contents: read
 
 jobs:
-  release:
-    permissions:
-      contents: write
+  build:
+    name: Build ${{ matrix.arch }} DMG
     runs-on: macos-latest
-    
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+            sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-arm64-v1.18.9.gz
+            sidecar_sha256: 909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907
+          - arch: x86_64
+            target: x86_64-apple-darwin
+            sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-v1.18.9.gz
+            sidecar_sha256: 0487215f2a7651731d88a2a8b3af3b9089bc49b7d2eabeeb41009c3a132179ad
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v3
+        uses: pnpm/action-setup@v4
         with:
           version: 10.27.0
 
@@ -25,12 +44,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: 'pnpm'
+          cache: pnpm
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-darwin, x86_64-apple-darwin
+          targets: ${{ matrix.target }}
 
       - name: Cache Cargo dependencies
         uses: swatinem/rust-cache@v2
@@ -40,35 +59,76 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Download Mihomo Sidecars
-        run: |
-          mkdir -p src-tauri/bin
-          # 下载 x86_64 平台内核并校验
-          curl -LSfs -o src-tauri/bin/mihomo-x86_64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-v1.18.9.gz
-          gunzip -f src-tauri/bin/mihomo-x86_64-apple-darwin.gz
-          echo "0487215f2a7651731d88a2a8b3af3b9089bc49b7d2eabeeb41009c3a132179ad  src-tauri/bin/mihomo-x86_64-apple-darwin" | shasum -a 256 -c -
-          chmod +x src-tauri/bin/mihomo-x86_64-apple-darwin
-
-          # 下载 aarch64 平台内核并校验
-          curl -LSfs -o src-tauri/bin/mihomo-aarch64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-arm64-v1.18.9.gz
-          gunzip -f src-tauri/bin/mihomo-aarch64-apple-darwin.gz
-          echo "909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907  src-tauri/bin/mihomo-aarch64-apple-darwin" | shasum -a 256 -c -
-          chmod +x src-tauri/bin/mihomo-aarch64-apple-darwin
-
-      - name: Build Tauri Application
-        uses: tauri-apps/tauri-action@v0
+      - name: Download and verify Mihomo sidecar
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          SIDECAR_URL: ${{ matrix.sidecar_url }}
+          SIDECAR_SHA256: ${{ matrix.sidecar_sha256 }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p src-tauri/bin
+          curl --fail --location --silent --show-error --retry 3 \
+            --output "src-tauri/bin/mihomo-${TARGET}.gz" "${SIDECAR_URL}"
+          gunzip -f "src-tauri/bin/mihomo-${TARGET}.gz"
+          echo "${SIDECAR_SHA256}  src-tauri/bin/mihomo-${TARGET}" | shasum -a 256 -c -
+          chmod 0755 "src-tauri/bin/mihomo-${TARGET}"
+
+      - name: Build unsigned macOS DMG
+        env:
+          TARGET: ${{ matrix.target }}
+        run: pnpm tauri build --target "${TARGET}" --no-sign --ci
+
+      - name: Verify DMG architecture and minimum macOS version
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          dmg="$(find "src-tauri/target/${TARGET}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' -print -quit)"
+          test -n "${dmg}"
+          tmp="$(mktemp -d)"
+          attached=0
+          cleanup() {
+            if [ "${attached}" -eq 1 ]; then hdiutil detach "${tmp}" >/dev/null || true; fi
+          }
+          trap cleanup EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "${tmp}" "${dmg}" >/dev/null
+          attached=1
+          file "${tmp}/Clash Way.app/Contents/MacOS/app" "${tmp}/Clash Way.app/Contents/MacOS/mihomo"
+          otool -l "${tmp}/Clash Way.app/Contents/MacOS/app" | grep -A3 LC_BUILD_VERSION | grep 'minos 13.0'
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Clash Way v__VERSION__'
-          releaseBody: 'Clash Way macOS Tauri release.'
-          releaseDraft: true
+          name: clash-way-macos-${{ matrix.arch }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download DMG artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: clash-way-macos-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish unsigned macOS artifacts
+        uses: softprops/action-gh-release@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: Clash Way ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          body: |
+            Unsigned macOS 13+ DMG release for Apple Silicon and Intel.
+
+            Developer ID signing and Apple notarization are intentionally disabled for this phase.
+          draft: true
           prerelease: false
-          args: '--target universal-apple-darwin'
+          fail_on_unmatched_files: true
+          files: release-assets/*.dmg
