@@ -3,7 +3,7 @@ use tauri::{AppHandle, Manager};
 #[cfg(target_os = "macos")]
 use cocoa::appkit::{NSWindow, NSWindowCollectionBehavior};
 #[cfg(target_os = "macos")]
-use cocoa::base::id;
+use cocoa::base::{id, NO, YES};
 #[cfg(target_os = "macos")]
 use cocoa::foundation::NSInteger;
 
@@ -32,7 +32,7 @@ pub fn setup_floating_window(app: &AppHandle) {
                                 | NSWindowCollectionBehavior::NSWindowCollectionBehaviorStationary,
                         );
                         // 忽略鼠标事件（实现鼠标穿透）
-                        ns_window_ptr.setIgnoresMouseEvents_(true);
+                        ns_window_ptr.setIgnoresMouseEvents_(YES);
                     }
                 } else {
                     log::warn!("setup_floating_window: NSWindow pointer is null");
@@ -57,7 +57,7 @@ pub fn set_widget_mouse_passthrough(app: AppHandle, ignore: bool) -> Result<(), 
                     let ns_window_ptr = ns_window as id;
                     if !ns_window_ptr.is_null() {
                         unsafe {
-                            ns_window_ptr.setIgnoresMouseEvents_(ignore);
+                            ns_window_ptr.setIgnoresMouseEvents_(if ignore { YES } else { NO });
                         }
                     } else {
                         log::warn!("set_widget_mouse_passthrough: NSWindow pointer is null");
