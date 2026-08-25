@@ -1,41 +1,171 @@
+mod app_info;
+mod config;
+mod controller;
+mod controller_streams;
 mod core;
+mod exit;
+mod migration;
+#[cfg(target_os = "macos")]
+mod power;
+mod profiles;
 mod server;
 pub mod sub;
 mod sys;
+#[cfg(target_os = "macos")]
+mod tray;
+#[allow(dead_code)] // Task 1 protocol is wired into CoreState by the next TUN task.
+#[cfg(target_os = "macos")]
+mod tun;
 
-use server::pac::PacState;
-use std::sync::atomic::Ordering;
+use std::path::PathBuf;
+use tauri::Manager;
 
-#[tauri::command]
-fn get_pac_port(state: tauri::State<'_, PacState>) -> u16 {
-    state.pac_port.load(Ordering::Relaxed)
-}
-
-#[tauri::command]
-fn update_socks_port(state: tauri::State<'_, PacState>, port: u16) {
-    state.socks_port.store(port, Ordering::Relaxed);
-}
-
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    let pac_state = PacState {
-        pac_port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
-        socks_port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(7890)),
+#[cfg(target_os = "macos")]
+pub fn run_internal_mode() -> Option<i32> {
+    use tun::{
+        entry::{validate_euid, ProcessRole},
+        lifecycle::InternalMode,
     };
 
+    let mode = match tun::lifecycle::parse_internal_mode(std::env::args_os()) {
+        Ok(mode) => mode,
+        Err(error) => {
+            eprintln!("invalid internal TUN invocation: {error}");
+            return Some(1);
+        }
+    };
+    let role = match &mode {
+        Some(InternalMode::Supervisor(_)) => ProcessRole::Supervisor,
+        Some(InternalMode::Lease(_)) => ProcessRole::Lease,
+        None => ProcessRole::Application,
+    };
+    if let Err(error) = validate_euid(role, unsafe { libc::geteuid() }) {
+        eprintln!("{error}");
+        return Some(1);
+    }
+    let Some(mode) = mode else { return None };
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("failed to initialize internal TUN runtime: {error}");
+            return Some(1);
+        }
+    };
+    match mode {
+        InternalMode::Supervisor(args) => match runtime.block_on(tun::supervisor::run(args)) {
+            Ok(()) => Some(0),
+            Err(error) => {
+                eprintln!("internal TUN supervisor failed: {error}");
+                Some(1)
+            }
+        },
+        InternalMode::Lease(args) => match runtime.block_on(tun::lease::run(args)) {
+            Ok(()) => Some(0),
+            Err(error) => {
+                let exit_code = error.exit_code();
+                eprintln!("internal TUN lease failed: {error}");
+                Some(exit_code)
+            }
+        },
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn run_internal_mode() -> Option<i32> {
+    None
+}
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .manage(pac_state.clone())
+        .manage(sys::SystemProxyState::new())
+        .manage(exit::ExitCoordinator::new())
         .invoke_handler(tauri::generate_handler![
             sys::set_widget_mouse_passthrough,
-            sys::set_system_proxy_command,
-            sys::set_auto_proxy_command,
-            get_pac_port,
-            update_socks_port,
-            core::start_core_command,
-            core::elevate_core_command
+            sys::apply_system_proxy,
+            sys::trigger_system_proxy,
+            sys::get_system_proxy_state,
+            sys::get_pac_port,
+            app_info::get_app_info,
+            core::get_core_state,
+            core::start_core,
+            core::stop_core,
+            core::restart_core,
+            controller::mihomo_version,
+            controller::mihomo_groups,
+            controller::mihomo_rules,
+            controller::mihomo_change_proxy,
+            controller::mihomo_unfixed_proxy,
+            controller::mihomo_close_connection,
+            controller::mihomo_close_all_connections,
+            controller::mihomo_rules_disable,
+            controller::mihomo_proxy_delay,
+            controller::mihomo_group_delay,
+            config::get_app_config,
+            config::patch_app_config,
+            config::get_controled_mihomo_config,
+            config::patch_controled_mihomo_config,
+            config::get_profile_config,
+            profiles::set_profile_config,
+            profiles::get_current_profile_item,
+            profiles::get_profile_item,
+            profiles::get_profile_str,
+            profiles::set_profile_str,
+            profiles::add_profile_item,
+            profiles::update_profile_item,
+            profiles::remove_profile_item,
+            profiles::change_current_profile,
+            config::get_override_config,
+            config::set_override_config,
+            migration::get_legacy_migration_state,
+            migration::discover_legacy_data,
+            migration::run_legacy_migration,
+            tun::commands::get_tun_state,
+            tun::commands::authorize_tun_session,
+            tun::commands::set_tun_enabled,
+            tun::commands::apply_tun_settings,
+            tun::commands::recover_tun_on_webview_ready
         ])
+        // Core and PAC startup require validated persistent configuration and are enabled in later domains.
         .setup(move |app| {
+            let app_data_dir = app.path().app_data_dir()?;
+            let migration_state = migration::LegacyMigrationState::new(
+                app_data_dir.clone(),
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("/var/empty")),
+            )?;
+            let migration_gate = migration_state.config_gate();
+            app.manage(migration_state);
+            let config_state =
+                config::ConfigState::new_with_migration_gate(app_data_dir.clone(), migration_gate);
+            let profile_state = profiles::ProfileState::new(app_data_dir.clone());
+            app.manage(config_state);
+            app.manage(profile_state);
+            let core_data_dir = app.path().app_data_dir()?;
+            let resource_dir = app.path().resource_dir()?;
+            let tun_launcher = std::sync::Arc::new(tun::client::ProductionTunLauncher::new(
+                resource_dir,
+                core_data_dir.join("data"),
+            ));
+            app.manage(tun_launcher.clone());
+            app.manage(tun::commands::TunCommandState::new(
+                false,
+                tun_launcher.clone(),
+            ));
+            app.manage(tun::dns::DnsOwnershipState::production(
+                app_data_dir.clone(),
+                tun_launcher.clone(),
+            ));
+            app.manage(core::new_packaged_core_state(
+                app.handle(),
+                core_data_dir,
+                tun_launcher,
+            )?);
+
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -45,34 +175,37 @@ pub fn run() {
             }
             sys::setup_floating_window(app.handle());
 
-            if let Err(e) = core::start_mihomo_core(app.handle()) {
-                log::error!("Failed to auto-start Mihomo core sidecar: {}", e);
-            }
-
-            let state_clone = pac_state.clone();
-            tauri::async_runtime::spawn(async move {
-                let pac_port = match server::pac::start_pac_server(12345, state_clone.clone()).await
-                {
-                    Ok(port) => port,
-                    Err(e) => {
-                        log::warn!(
-                            "Port 12345 is blocked: {}. Trying dynamic port allocation...",
-                            e
-                        );
-                        match server::pac::start_pac_server(0, state_clone).await {
-                            Ok(port) => port,
-                            Err(err) => {
-                                log::error!("Failed to start PAC server on dynamic port: {}", err);
-                                return;
-                            }
-                        }
-                    }
-                };
-                log::info!("PAC HTTP server successfully started on port: {}", pac_port);
-            });
+            let proxy = app.state::<sys::SystemProxyState>();
+            proxy.start_restore_task(app.handle().clone());
+            proxy.start_reconcile_loop(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            power::start_power_notifications(app.handle().clone());
+            #[cfg(target_os = "macos")]
+            tray::setup(app)?;
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| match event {
+            tauri::RunEvent::Resumed => {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    sys::reconcile_system_proxy(app, true).await;
+                });
+            }
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                let coordinator = app.state::<exit::ExitCoordinator>();
+                api.prevent_exit();
+                if let Some(cleanup) = coordinator.start(app) {
+                    let app = app.clone();
+                    let code = code.unwrap_or(0);
+                    tauri::async_runtime::spawn(async move {
+                        let coordinator = app.state::<exit::ExitCoordinator>();
+                        coordinator.run(app.clone(), code, cleanup).await;
+                    });
+                }
+            }
+            _ => {}
+        });
 }

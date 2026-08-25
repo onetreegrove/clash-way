@@ -16,6 +16,19 @@ interface Props {
   isGroupTesting?: boolean
 }
 
+const protocolFeatures = ['tfo', 'udp', 'xudp', 'mptcp', 'smux'] as const
+type ProtocolFeature = (typeof protocolFeatures)[number]
+
+function isProtocolFeatureEnabled(
+  proxy: IMihomoProxy | IMihomoGroup,
+  feature: ProtocolFeature
+): boolean {
+  if (feature === 'mptcp') return 'mptcp' in proxy && proxy.mptcp
+  if (feature === 'smux') return 'smux' in proxy && proxy.smux
+
+  return proxy[feature]
+}
+
 function delayColor(delay: number): 'primary' | 'success' | 'warning' | 'danger' {
   if (delay === -1) return 'primary'
   if (delay === 0) return 'danger'
@@ -109,9 +122,9 @@ const ProxyItemBase: React.FC<Props> = (props) => {
                 <div className="text-foreground-400 text-xs bg-default-100 px-1 rounded-md">
                   {proxy.type}
                 </div>
-                {['tfo', 'udp', 'xudp', 'mptcp', 'smux'].map(
+                {protocolFeatures.map(
                   (protocol) =>
-                    proxy[protocol as keyof IMihomoProxy] && (
+                    isProtocolFeatureEnabled(proxy, protocol) && (
                       <div
                         key={protocol}
                         className="text-foreground-400 text-xs bg-default-100 px-1 rounded-md"

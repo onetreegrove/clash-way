@@ -5,6 +5,7 @@ import { BiCopy, BiSolidFileImport } from 'react-icons/bi'
 import useSWR from 'swr'
 import {
   applyTheme,
+  checkAdminPrivileges,
   checkAutoRun,
   closeFloatingWindow,
   closeTrayIcon,
@@ -21,7 +22,8 @@ import {
   showTrayIcon,
   startMonitor,
   updateTrayIcon,
-  writeTheme
+  writeTheme,
+  emitIpc
 } from '@renderer/utils/ipc'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import debounce from '@renderer/utils/debounce'
@@ -160,8 +162,7 @@ const GeneralConfig: React.FC = () => {
             onValueChange={async (v) => {
               try {
                 // 检查管理员权限
-                const hasAdminPrivileges =
-                  await window.electron.ipcRenderer.invoke('checkAdminPrivileges')
+                const hasAdminPrivileges = await checkAdminPrivileges()
 
                 if (!hasAdminPrivileges) {
                   const notification = new Notification(t('settings.autoStart.permissions'))
@@ -323,7 +324,7 @@ const GeneralConfig: React.FC = () => {
                 isSelected={spinFloatingIcon}
                 onValueChange={async (v) => {
                   await patchAppConfig({ spinFloatingIcon: v })
-                  window.electron.ipcRenderer.send('updateFloatingWindow')
+                  void emitIpc('desktop://floating-refresh', undefined)
                 }}
               />
             </SettingItem>

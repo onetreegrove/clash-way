@@ -2,12 +2,17 @@ import React, { createContext, useContext, ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { showError } from '@renderer/utils/error-display'
 import useSWR from 'swr'
-import { getControledMihomoConfig, patchControledMihomoConfig as patch } from '@renderer/utils/ipc'
+import {
+  getControledMihomoConfig,
+  patchControledMihomoConfig as patch
+} from '@renderer/platform/config'
+import { listenIpc } from '@renderer/utils/ipc'
+import { manageListenerRegistration } from '@renderer/platform/tauri'
 
 interface ControledMihomoConfigContextType {
-  controledMihomoConfig: Partial<IMihomoConfig> | undefined
+  controledMihomoConfig: Partial<IPublicMihomoConfig> | undefined
   mutateControledMihomoConfig: () => void
-  patchControledMihomoConfig: (value: Partial<IMihomoConfig>) => Promise<void>
+  patchControledMihomoConfig: (value: Partial<IPublicMihomoConfig>) => Promise<void>
 }
 
 const ControledMihomoConfigContext = createContext<ControledMihomoConfigContextType | undefined>(
@@ -21,7 +26,7 @@ export const ControledMihomoConfigProvider: React.FC<{ children: ReactNode }> = 
     () => getControledMihomoConfig()
   )
 
-  const patchControledMihomoConfig = async (value: Partial<IMihomoConfig>): Promise<void> => {
+  const patchControledMihomoConfig = async (value: Partial<IPublicMihomoConfig>): Promise<void> => {
     try {
       await patch(value)
     } catch (e) {
@@ -35,10 +40,10 @@ export const ControledMihomoConfigProvider: React.FC<{ children: ReactNode }> = 
     const handler = (): void => {
       mutateControledMihomoConfig()
     }
-    window.electron.ipcRenderer.on('controledMihomoConfigUpdated', handler)
-    return (): void => {
-      window.electron.ipcRenderer.removeListener('controledMihomoConfigUpdated', handler)
-    }
+    return manageListenerRegistration(
+      listenIpc('config://mihomo-changed', handler),
+      'config://mihomo-changed'
+    )
   }, [mutateControledMihomoConfig])
 
   return (

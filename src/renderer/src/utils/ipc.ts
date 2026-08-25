@@ -1,38 +1,123 @@
-import { TitleBarOverlayOptions } from 'electron'
+import {
+  emitEvent,
+  invokeCommand,
+  listenToEvent,
+  type EventHandler
+} from '@renderer/platform/tauri'
+import {
+  getAppConfig,
+  getControledMihomoConfig,
+  getOverrideConfig,
+  getProfileConfig,
+  patchAppConfig,
+  patchControledMihomoConfig,
+  setOverrideConfig,
+  setProfileConfig
+} from '@renderer/platform/config'
+import {
+  mihomoChangeProxy,
+  mihomoCloseAllConnections,
+  mihomoCloseConnection,
+  mihomoGroupDelay,
+  mihomoGroups,
+  mihomoProxyDelay,
+  mihomoRules,
+  mihomoRulesDisable,
+  mihomoUnfixedProxy,
+  mihomoVersion
+} from '@renderer/platform/mihomo'
+import {
+  addProfileItem,
+  changeCurrentProfile,
+  getCurrentProfileItem,
+  getProfileItem,
+  getProfileStr,
+  removeProfileItem,
+  setProfileStr,
+  updateProfileItem
+} from '@renderer/platform/profiles'
+import { triggerSysProxy } from '@renderer/platform/system-proxy'
 
-function checkIpcError<T>(response: unknown): T {
-  if (response && typeof response === 'object' && 'invokeError' in response) {
-    throw (response as { invokeError: unknown }).invokeError
-  }
-  return response as T
+export {
+  getAppConfig,
+  getControledMihomoConfig,
+  getOverrideConfig,
+  getProfileConfig,
+  patchAppConfig,
+  patchControledMihomoConfig,
+  setOverrideConfig,
+  setProfileConfig,
+  mihomoChangeProxy,
+  mihomoCloseAllConnections,
+  mihomoCloseConnection,
+  mihomoGroupDelay,
+  mihomoGroups,
+  mihomoProxyDelay,
+  mihomoRules,
+  mihomoRulesDisable,
+  mihomoUnfixedProxy,
+  mihomoVersion,
+  addProfileItem,
+  changeCurrentProfile,
+  getCurrentProfileItem,
+  getProfileItem,
+  getProfileStr,
+  removeProfileItem,
+  setProfileStr,
+  updateProfileItem,
+  triggerSysProxy
+}
+
+export interface TitleBarOverlayOptions {
+  height?: number
+  color?: string
+  symbolColor?: string
+}
+
+export function invokeIpc<T>(channel: string, args?: Record<string, unknown>): Promise<T> {
+  return invokeCommand<T>(channel, args)
+}
+
+export function emitIpc<T>(channel: string, payload: T): Promise<void> {
+  return emitEvent(channel, payload)
+}
+
+export function listenIpc<T>(channel: string, handler: EventHandler<T>): Promise<() => void> {
+  return listenToEvent(channel, handler)
 }
 
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
-  const response = await window.electron.ipcRenderer.invoke(channel, ...args)
-  return checkIpcError<T>(response)
+  if (args.length === 0) {
+    return invokeIpc<T>(channel)
+  }
+
+  if (args.length === 1 && isPlainObject(args[0])) {
+    return invokeIpc<T>(channel, args[0])
+  }
+
+  throw new Error(`Tauri command '${channel}' requires a migrated named argument object`)
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return false
+  }
+
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
 }
 
 // IPC API 类型定义
 interface IpcApi {
   // Mihomo API
-  mihomoVersion: () => Promise<IMihomoVersion>
-  mihomoCloseConnection: (id: string) => Promise<void>
-  mihomoCloseAllConnections: () => Promise<void>
-  mihomoRules: () => Promise<IMihomoRulesInfo>
-  mihomoRulesDisable: (rules: Record<string, boolean>) => Promise<void>
   mihomoProxies: () => Promise<IMihomoProxies>
-  mihomoGroups: () => Promise<IMihomoMixedGroup[]>
   mihomoProxyProviders: () => Promise<IMihomoProxyProviders>
   mihomoUpdateProxyProviders: (name: string) => Promise<void>
   mihomoRuleProviders: () => Promise<IMihomoRuleProviders>
   mihomoUpdateRuleProviders: (name: string) => Promise<void>
-  mihomoChangeProxy: (group: string, proxy: string) => Promise<IMihomoProxy>
-  mihomoUnfixedProxy: (group: string) => Promise<IMihomoProxy>
   mihomoUpgradeGeo: () => Promise<void>
   mihomoUpgrade: () => Promise<void>
   mihomoUpgradeUI: () => Promise<void>
-  mihomoProxyDelay: (proxy: string, url?: string) => Promise<IMihomoDelay>
-  mihomoGroupDelay: (group: string, url?: string) => Promise<IMihomoGroupDelay>
   patchMihomoConfig: (patch: Partial<IMihomoConfig>) => Promise<void>
   mihomoSmartGroupWeights: (groupName: string) => Promise<Record<string, number>>
   mihomoSmartFlushCache: (configName?: string) => Promise<void>
@@ -42,27 +127,11 @@ interface IpcApi {
   enableAutoRun: () => Promise<void>
   disableAutoRun: () => Promise<void>
   // Config
-  getAppConfig: (force?: boolean) => Promise<IAppConfig>
-  patchAppConfig: (patch: Partial<IAppConfig>) => Promise<void>
-  getControledMihomoConfig: (force?: boolean) => Promise<Partial<IMihomoConfig>>
-  patchControledMihomoConfig: (patch: Partial<IMihomoConfig>) => Promise<void>
   resetAppConfig: () => Promise<void>
   // Profile
-  getProfileConfig: (force?: boolean) => Promise<IProfileConfig>
-  setProfileConfig: (config: IProfileConfig) => Promise<void>
-  getCurrentProfileItem: () => Promise<IProfileItem>
-  getProfileItem: (id: string | undefined) => Promise<IProfileItem>
-  getProfileStr: (id: string) => Promise<string>
-  setProfileStr: (id: string, str: string) => Promise<void>
-  addProfileItem: (item: Partial<IProfileItem>) => Promise<void>
-  removeProfileItem: (id: string) => Promise<void>
-  updateProfileItem: (item: IProfileItem) => Promise<void>
-  changeCurrentProfile: (id: string) => Promise<void>
   addProfileUpdater: (item: IProfileItem) => Promise<void>
   removeProfileUpdater: (id: string) => Promise<void>
   // Override
-  getOverrideConfig: (force?: boolean) => Promise<IOverrideConfig>
-  setOverrideConfig: (config: IOverrideConfig) => Promise<void>
   getOverrideItem: (id: string) => Promise<IOverrideItem | undefined>
   addOverrideItem: (item: Partial<IOverrideItem>) => Promise<void>
   removeOverrideItem: (id: string) => Promise<void>
@@ -87,18 +156,10 @@ interface IpcApi {
   startMonitor: () => Promise<void>
   quitWithoutCore: () => Promise<void>
   // System
-  triggerSysProxy: (enable: boolean) => Promise<void>
-  checkTunPermissions: () => Promise<boolean>
-  grantTunPermissions: () => Promise<void>
-  manualGrantCorePermition: () => Promise<void>
   checkAdminPrivileges: () => Promise<boolean>
-  restartAsAdmin: () => Promise<void>
-  checkMihomoCorePermissions: () => Promise<boolean>
   checkHighPrivilegeCore: () => Promise<boolean>
-  showTunPermissionDialog: () => Promise<boolean>
   showErrorDialog: (title: string, message: string) => Promise<void>
   openUWPTool: () => Promise<void>
-  setupFirewall: () => Promise<void>
   getInterfaces: () => Promise<Record<string, NetworkInterfaceInfo[]>>
   setNativeTheme: (theme: 'system' | 'light' | 'dark') => Promise<void>
   copyEnv: (type: 'bash' | 'cmd' | 'powershell' | 'fish' | 'nushell') => Promise<void>
@@ -175,24 +236,14 @@ const ipc = new Proxy({} as IpcApi, {
 // 导出所有 IPC 方法
 export const {
   // Mihomo API
-  mihomoVersion,
-  mihomoCloseConnection,
-  mihomoCloseAllConnections,
-  mihomoRules,
-  mihomoRulesDisable,
   mihomoProxies,
-  mihomoGroups,
   mihomoProxyProviders,
   mihomoUpdateProxyProviders,
   mihomoRuleProviders,
   mihomoUpdateRuleProviders,
-  mihomoChangeProxy,
-  mihomoUnfixedProxy,
   mihomoUpgradeGeo,
   mihomoUpgrade,
   mihomoUpgradeUI,
-  mihomoProxyDelay,
-  mihomoGroupDelay,
   patchMihomoConfig,
   mihomoSmartGroupWeights,
   mihomoSmartFlushCache,
@@ -202,27 +253,11 @@ export const {
   enableAutoRun,
   disableAutoRun,
   // Config
-  getAppConfig,
-  patchAppConfig,
-  getControledMihomoConfig,
-  patchControledMihomoConfig,
   resetAppConfig,
   // Profile
-  getProfileConfig,
-  setProfileConfig,
-  getCurrentProfileItem,
-  getProfileItem,
-  getProfileStr,
-  setProfileStr,
-  addProfileItem,
-  removeProfileItem,
-  updateProfileItem,
-  changeCurrentProfile,
   addProfileUpdater,
   removeProfileUpdater,
   // Override
-  getOverrideConfig,
-  setOverrideConfig,
   getOverrideItem,
   addOverrideItem,
   removeOverrideItem,
@@ -247,18 +282,10 @@ export const {
   startMonitor,
   quitWithoutCore,
   // System
-  triggerSysProxy,
-  checkTunPermissions,
-  grantTunPermissions,
-  manualGrantCorePermition,
   checkAdminPrivileges,
-  restartAsAdmin,
-  checkMihomoCorePermissions,
   checkHighPrivilegeCore,
-  showTunPermissionDialog,
   showErrorDialog,
   openUWPTool,
-  setupFirewall,
   getInterfaces,
   setNativeTheme,
   copyEnv,
@@ -355,11 +382,6 @@ export async function setTitleBarOverlay(overlay: TitleBarOverlayOptions): Promi
   } catch {
     // Not supported on this platform
   }
-}
-
-// updateTrayIconImmediate: 同步调用，不等待结果
-export function updateTrayIconImmediate(sysProxyEnabled: boolean, tunEnabled: boolean): void {
-  window.electron.ipcRenderer.invoke('updateTrayIconImmediate', sysProxyEnabled, tunEnabled)
 }
 
 // getAppName: 获取应用程序名称

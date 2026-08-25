@@ -1,193 +1,190 @@
-import { Button, Card, CardBody } from '@heroui/react'
-import { mihomoUnfixedProxy } from '@renderer/utils/ipc'
-import React, { useMemo, useState, useCallback } from 'react'
-import { FaMapPin } from 'react-icons/fa6'
+import {
+  mihomoProxyProviders,
+  mihomoUpdateProxyProviders,
+  getRuntimeConfig
+} from '@renderer/utils/ipc'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import useSWR from 'swr'
+import { Button, Chip } from '@heroui/react'
+import { toast } from '@renderer/components/base/toast'
+import { IoMdRefresh } from 'react-icons/io'
+import { CgLoadbarDoc } from 'react-icons/cg'
+import { MdEditDocument } from 'react-icons/md'
+import dayjs from '@renderer/utils/dayjs'
+import { calcTraffic } from '@renderer/utils/calc'
+import { getHash } from '@renderer/utils/hash'
 import { useTranslation } from 'react-i18next'
-import { KeyedMutator } from 'swr'
+import SettingItem from '../base/base-setting-item'
+import SettingCard from '../base/base-setting-card'
+import Viewer from './viewer'
 
-interface Props {
-  mutateProxies: KeyedMutator<IMihomoMixedGroup[]>
-  onProxyDelay: (proxy: string, url?: string) => Promise<IMihomoDelay>
-  proxyDisplayMode: 'simple' | 'full'
-  proxy: IMihomoProxy | IMihomoGroup
-  group: IMihomoMixedGroup
-  onSelect: (group: string, proxy: string) => void
-  selected: boolean
-  isGroupTesting?: boolean
-}
+const providerVehicleOrder: Record<string, number> = { File: 1, Inline: 2, HTTP: 3 }
 
-function delayColor(delay: number): 'primary' | 'success' | 'warning' | 'danger' {
-  if (delay === -1) return 'primary'
-  if (delay === 0) return 'danger'
-  if (delay < 500) return 'success'
-  return 'warning'
-}
-
-const ProxyItemBase: React.FC<Props> = (props) => {
+const ProxyProvider: React.FC = () => {
   const { t } = useTranslation()
-  const {
-    mutateProxies,
-    proxyDisplayMode,
-    group,
-    proxy,
-    selected,
-    onSelect,
-    onProxyDelay,
-    isGroupTesting = false
-  } = props
-
-  const delay = useMemo(() => {
-    if (proxy.history.length > 0) {
-      return proxy.history[proxy.history.length - 1].delay
+  const [showDetails, setShowDetails] = useState({
+    show: false,
+    path: '',
+    type: '',
+    title: '',
+    privderType: ''
+  })
+  useEffect(() => {
+    if (showDetails.title) {
+      const fetchProviderPath = async (name: string): Promise<void> => {
+        try {
+          const providers = await getRuntimeConfig()
+          const provider = providers['proxy-providers']?.[name]
+          if (provider) {
+            setShowDetails((prev) => ({
+              ...prev,
+              show: true,
+              path: provider.path || `proxies/${getHash(provider.url || '')}`
+            }))
+          }
+        } catch {
+          setShowDetails((prev) => ({ ...prev, path: '' }))
+        }
+      }
+      fetchProviderPath(showDetails.title)
     }
-    return -1
-  }, [proxy.history])
+  }, [showDetails.title])
 
-  const [loading, setLoading] = useState(false)
+  const { data, mutate } = useSWR('mihomoProxyProviders', mihomoProxyProviders)
+  const providers = useMemo(() => {
+    if (!data || !data.providers) return []
+    return Object.values(data.providers)
+      .filter((provider) => provider.vehicleType !== 'Compatible')
+      .sort((a, b) => {
+        return (providerVehicleOrder[a.vehicleType] || 4) - (providerVehicleOrder[b.vehicleType] || 4)
+      })
+  }, [data])
+  const [updating, setUpdating] = useState(Array(providers.length).fill(false))
 
-  const isLoading = loading || isGroupTesting
-
-  const delayText = useMemo(() => {
-    if (delay === -1) return t('proxies.delay.test')
-    if (delay === 0) return t('proxies.delay.timeout')
-    return delay.toString()
-  }, [delay, t])
-
-  const onDelay = useCallback((): void => {
-    setLoading(true)
-    onProxyDelay(proxy.name, group.testUrl).finally(() => {
-      mutateProxies()
-      setLoading(false)
+  const onUpdate = async (name: string, index: number): Promise<void> => {
+    setUpdating((prev) => {
+      prev[index] = true
+      return [...prev]
     })
-  }, [proxy.name, group.testUrl, onProxyDelay, mutateProxies])
+    try {
+      await mihomoUpdateProxyProviders(name)
+      mutate()
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setUpdating((prev) => {
+        prev[index] = false
+        return [...prev]
+      })
+    }
+  }
 
-  const fixed = useMemo(() => group.fixed && group.fixed === proxy.name, [group.fixed, proxy.name])
+  if (!providers.length) {
+    return null
+  }
 
   return (
-    <Card
-      as="div"
-      onPress={() => onSelect(group.name, proxy.name)}
-      isPressable
-      fullWidth
-      shadow="sm"
-      className={`${
-        fixed
-          ? 'bg-secondary/30 border-r-2 border-r-secondary border-l-2 border-l-secondary'
-          : selected
-            ? 'bg-primary/30 border-r-2 border-r-primary border-l-2 border-l-primary'
-            : 'bg-content2'
-      }`}
-      radius="sm"
-    >
-      <CardBody className="p-1">
-        {proxyDisplayMode === 'full' ? (
-          <div className="flex flex-col gap-1">
-            <div className="flex justify-between items-center pl-1">
-              <div className="text-ellipsis overflow-hidden whitespace-nowrap">
-                <div className="flag-emoji inline" title={proxy.name}>
-                  {proxy.name}
-                </div>
-              </div>
-              {fixed && (
-                <Button
-                  isIconOnly
-                  title={t('proxies.unpin')}
-                  color="danger"
-                  onPress={async () => {
-                    await mihomoUnfixedProxy(group.name)
-                    mutateProxies()
-                  }}
-                  variant="light"
-                  className="h-5 p-0 text-sm"
-                >
-                  <FaMapPin className="text-md le" />
-                </Button>
-              )}
-            </div>
-            <div className="flex justify-between items-center pl-1">
-              <div className="flex gap-1 items-center">
-                <div className="text-foreground-400 text-xs bg-default-100 px-1 rounded-md">
-                  {proxy.type}
-                </div>
-                {['tfo', 'udp', 'xudp', 'mptcp', 'smux'].map(
-                  (protocol) =>
-                    proxy[protocol as keyof IMihomoProxy] && (
-                      <div
-                        key={protocol}
-                        className="text-foreground-400 text-xs bg-default-100 px-1 rounded-md"
-                      >
-                        {protocol}
-                      </div>
-                    )
+    <SettingCard>
+      {showDetails.show && (
+        <Viewer
+          path={showDetails.path}
+          type={showDetails.type}
+          title={showDetails.title}
+          privderType={showDetails.privderType}
+          onClose={() =>
+            setShowDetails({ show: false, path: '', type: '', title: '', privderType: '' })
+          }
+        />
+      )}
+      <SettingItem title={t('resources.proxyProviders.title')} divider>
+        <Button
+          size="sm"
+          color="primary"
+          onPress={() => {
+            providers.forEach((provider, index) => {
+              onUpdate(provider.name, index)
+            })
+          }}
+        >
+          {t('resources.proxyProviders.updateAll')}
+        </Button>
+      </SettingItem>
+      {providers.map((provider, index) => (
+        <Fragment key={provider.name}>
+          <SettingItem
+            title={provider.name}
+            actions={
+              <Chip className="ml-2" size="sm">
+                {provider.proxies?.length || 0}
+              </Chip>
+            }
+            divider={!provider.subscriptionInfo && index !== providers.length - 1}
+          >
+            <div className="flex h-[32px] leading-[32px] text-foreground-500">
+              <div>{dayjs(provider.updatedAt).fromNow()}</div>
+              {/* <Button isIconOnly className="ml-2" size="sm">
+                <IoMdEye className="text-lg" />
+              </Button> */}
+              <Button
+                isIconOnly
+                title={
+                  provider.vehicleType === 'File'
+                    ? t('common.editor.edit')
+                    : t('common.viewer.view')
+                }
+                className="ml-2"
+                size="sm"
+                onPress={() => {
+                  setShowDetails({
+                    show: false,
+                    privderType: 'proxy-providers',
+                    path: provider.name,
+                    type: provider.vehicleType,
+                    title: provider.name
+                  })
+                }}
+              >
+                {provider.vehicleType === 'File' ? (
+                  <MdEditDocument className={`text-lg`} />
+                ) : (
+                  <CgLoadbarDoc className={`text-lg`} />
                 )}
-              </div>
+              </Button>
               <Button
                 isIconOnly
-                title={proxy.type}
-                isLoading={isLoading}
-                color={delayColor(delay)}
-                onPress={onDelay}
-                variant="light"
-                className="h-full text-sm ml-auto -mt-0.5 px-2 relative w-min whitespace-nowrap"
+                title={t('common.updater.update')}
+                className="ml-2"
+                size="sm"
+                onPress={() => {
+                  onUpdate(provider.name, index)
+                }}
               >
-                <div className="w-full h-full flex items-center justify-end">{delayText}</div>
+                <IoMdRefresh className={`text-lg ${updating[index] ? 'animate-spin' : ''}`} />
               </Button>
             </div>
-          </div>
-        ) : (
-          <div className="flex justify-between items-center pl-1">
-            <div className="text-ellipsis overflow-hidden whitespace-nowrap">
-              <div className="flag-emoji inline" title={proxy.name}>
-                {proxy.name}
+          </SettingItem>
+          {provider.subscriptionInfo && (
+            <SettingItem
+              divider={index !== providers.length - 1}
+              title={
+                <div className="text-foreground-500">
+                  {`${calcTraffic(
+                    provider.subscriptionInfo.Upload + provider.subscriptionInfo.Download
+                  )} / ${calcTraffic(provider.subscriptionInfo.Total)}`}
+                </div>
+              }
+            >
+              <div className="h-[32px] leading-[32px] text-foreground-500">
+                {provider.subscriptionInfo.Expire
+                  ? dayjs.unix(provider.subscriptionInfo.Expire).format('YYYY-MM-DD')
+                  : t('profiles.neverExpire')}
               </div>
-            </div>
-            <div className="flex justify-end">
-              {fixed && (
-                <Button
-                  isIconOnly
-                  title={t('proxies.unpin')}
-                  color="danger"
-                  onPress={async () => {
-                    await mihomoUnfixedProxy(group.name)
-                    mutateProxies()
-                  }}
-                  variant="light"
-                  className="h-5 p-0 text-sm"
-                >
-                  <FaMapPin className="text-md le" />
-                </Button>
-              )}
-              <Button
-                isIconOnly
-                title={proxy.type}
-                isLoading={isLoading}
-                color={delayColor(delay)}
-                onPress={onDelay}
-                variant="light"
-                className="h-full text-sm px-2 relative w-min whitespace-nowrap"
-              >
-                <div className="w-full h-full flex items-center justify-end">{delayText}</div>
-              </Button>
-            </div>
-          </div>
-        )}
-      </CardBody>
-    </Card>
+            </SettingItem>
+          )}
+        </Fragment>
+      ))}
+    </SettingCard>
   )
 }
 
-const ProxyItem = React.memo(ProxyItemBase, (prevProps, nextProps) => {
-  // 必要时重新渲染
-  return (
-    prevProps.proxy.name === nextProps.proxy.name &&
-    prevProps.proxy.history === nextProps.proxy.history &&
-    prevProps.selected === nextProps.selected &&
-    prevProps.proxyDisplayMode === nextProps.proxyDisplayMode &&
-    prevProps.group.fixed === nextProps.group.fixed &&
-    prevProps.isGroupTesting === nextProps.isGroupTesting
-  )
-})
-
-ProxyItem.displayName = 'ProxyItem'
-
-export default ProxyItem
+export default ProxyProvider

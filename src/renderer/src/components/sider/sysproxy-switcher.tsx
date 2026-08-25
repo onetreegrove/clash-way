@@ -3,8 +3,7 @@ import { toast } from '@renderer/components/base/toast'
 import BorderSwitch from '@renderer/components/base/border-swtich'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { triggerSysProxy, updateTrayIconImmediate } from '@renderer/utils/ipc'
-import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
+import { emitIpc, triggerSysProxy } from '@renderer/utils/ipc'
 import { AiOutlineGlobal } from 'react-icons/ai'
 import React from 'react'
 import { useSortable } from '@dnd-kit/sortable'
@@ -21,10 +20,8 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
   const location = useLocation()
   const navigate = useNavigate()
   const match = location.pathname.includes('/sysproxy')
-  const { appConfig, patchAppConfig } = useAppConfig()
-  const { controledMihomoConfig } = useControledMihomoConfig()
+  const { appConfig } = useAppConfig()
   const { sysProxy, sysproxyCardStatus = 'col-span-1', disableAnimations = false } = appConfig || {}
-  const { tun } = controledMihomoConfig || {}
   const { enable } = sysProxy || {}
   const {
     attributes,
@@ -38,22 +35,12 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
   })
   const transform = tf ? { x: tf.x, y: tf.y, scaleX: 1, scaleY: 1 } : null
   const onChange = async (enable: boolean): Promise<void> => {
-    const previousState = !enable
-    const tunEnabled = tun?.enable ?? false
-
-    // 立即更新图标
-    updateTrayIconImmediate(enable, tunEnabled)
-
     try {
-      await patchAppConfig({ sysProxy: { enable } })
       await triggerSysProxy(enable)
 
-      window.electron.ipcRenderer.send('updateFloatingWindow')
-      window.electron.ipcRenderer.send('updateTrayMenu')
+      void emitIpc('desktop://floating-refresh', undefined)
+      void emitIpc('desktop://tray-refresh', undefined)
     } catch (e) {
-      await patchAppConfig({ sysProxy: { enable: previousState } })
-      // 回滚图标
-      updateTrayIconImmediate(previousState, tunEnabled)
       toast.error(String(e))
     }
   }

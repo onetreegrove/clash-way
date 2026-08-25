@@ -1,6 +1,8 @@
 import React, { createContext, useContext, ReactNode } from 'react'
 import useSWR from 'swr'
-import { mihomoRules } from '@renderer/utils/ipc'
+import { mihomoRules } from '@renderer/platform/mihomo'
+import { listenIpc } from '@renderer/utils/ipc'
+import { manageListenerRegistration } from '@renderer/platform/tauri'
 
 interface RulesContextType {
   rules: IMihomoRulesInfo | undefined
@@ -16,13 +18,17 @@ export const RulesProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   })
 
   React.useEffect(() => {
-    const handler = (): void => {
-      mutate()
+    const handler = (ready: boolean | null): void => {
+      if (ready === null) {
+        void mutate(undefined, false).catch(() => undefined)
+      } else if (ready) {
+        void mutate().catch(() => undefined)
+      }
     }
-    window.electron.ipcRenderer.on('rulesUpdated', handler)
-    return (): void => {
-      window.electron.ipcRenderer.removeListener('rulesUpdated', handler)
-    }
+    return manageListenerRegistration(
+      listenIpc<boolean | null>('mihomo://rules-changed', handler),
+      'mihomo://rules-changed'
+    )
   }, [mutate])
 
   return <RulesContext.Provider value={{ rules, mutate }}>{children}</RulesContext.Provider>

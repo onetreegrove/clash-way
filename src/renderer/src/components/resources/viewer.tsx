@@ -6,6 +6,22 @@ import { useTranslation } from 'react-i18next'
 import { BaseEditor } from '../base/base-editor'
 type Language = 'yaml' | 'javascript' | 'css' | 'json' | 'text'
 
+function getProviderPayload(
+  value: unknown,
+  providerType: string,
+  providerName: string
+): unknown {
+  if (!value || typeof value !== 'object') throw new Error('Invalid provider configuration')
+
+  const providers = (value as Record<string, unknown>)[providerType]
+  if (!providers || typeof providers !== 'object') throw new Error('Invalid provider configuration')
+
+  const provider = (providers as Record<string, unknown>)[providerName]
+  if (!provider || typeof provider !== 'object') throw new Error('Invalid provider configuration')
+
+  return (provider as Record<string, unknown>).payload
+}
+
 interface Props {
   onClose: () => void
   path: string
@@ -61,13 +77,13 @@ const Viewer: React.FC<Props> = (props) => {
           if (privderType === 'proxy-providers') {
             setCurrData(
               yaml.dump({
-                proxies: parsedYaml[privderType][title].payload
+                proxies: getProviderPayload(parsedYaml, privderType, title)
               })
             )
           } else {
             setCurrData(
               yaml.dump({
-                rules: parsedYaml[privderType][title].payload
+                rules: getProviderPayload(parsedYaml, privderType, title)
               })
             )
           }

@@ -1,28 +1,48 @@
-import { Divider } from '@heroui/react'
-import React from 'react'
+import React, { useState } from 'react'
+import { Accordion, AccordionItem, Card, CardBody } from '@heroui/react'
+import { IoIosArrowBack } from 'react-icons/io'
 
 interface Props {
-  title: React.ReactNode
-  actions?: React.ReactNode
+  title?: string
   children?: React.ReactNode
-  divider?: boolean
+  className?: string
 }
 
-const SettingItem: React.FC<Props> = (props) => {
-  const { title, actions, children, divider = false } = props
+const SettingCard: React.FC<Props> = (props) => {
+  const [isOpen, setIsOpen] = useState(false)
 
-  return (
-    <>
-      <div className="select-text h-8 w-full flex justify-between">
-        <div className="h-full flex items-center">
-          <h4 className="h-full text-md leading-8 whitespace-nowrap">{title}</h4>
-          <div>{actions}</div>
-        </div>
-        {children}
-      </div>
-      {divider && <Divider className="my-2" />}
-    </>
+  return !props.title ? (
+    <Card className={`${props.className} m-2`}>
+      <CardBody>{props.children}</CardBody>
+    </Card>
+  ) : (
+    <Accordion
+      isCompact
+      className={`${props.className} my-2`}
+      variant="splitted"
+      onSelectionChange={(keys) => {
+        setIsOpen(keys instanceof Set ? keys.size > 0 : false)
+      }}
+      {...props}
+    >
+      <AccordionItem
+        className="data-[open=true]:pb-2"
+        hideIndicator
+        keepContentMounted
+        textValue={props.title}
+        title={
+          <div className="flex justify-between items-center w-full">
+            <span>{props.title}</span>
+            <IoIosArrowBack
+              className={`transition duration-200 ml-2 h-[32px] text-lg text-foreground-500 ${isOpen ? '-rotate-90' : ''}`}
+            />
+          </div>
+        }
+      >
+        {props.children}
+      </AccordionItem>
+    </Accordion>
   )
 }
 
-export default SettingItem
+export default SettingCard

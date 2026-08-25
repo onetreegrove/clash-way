@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Clash Way",
-  "version": "0.1.0",
+  "version": "1.9.6",
   "identifier": "com.clash-way.app",
   "build": {
     "frontendDist": "../dist",
@@ -29,6 +29,7 @@
         "transparent": true,
         "alwaysOnTop": true,
         "visible": false,
+        "url": "floating.html",
         "fullscreen": false
       }
     ],

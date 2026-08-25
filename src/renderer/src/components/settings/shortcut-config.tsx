@@ -3,7 +3,7 @@ import { toast } from '@renderer/components/base/toast'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import React, { KeyboardEvent, useState } from 'react'
 import { platform } from '@renderer/utils/init'
-import { registerShortcut } from '@renderer/utils/ipc'
+import { emitIpc, registerShortcut } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
 import SettingItem from '../base/base-setting-item'
 import SettingCard from '../base/base-setting-card'
@@ -39,6 +39,10 @@ const keyMap = {
   Pause: 'Pause',
   Insert: 'Insert',
   Suspend: 'Suspend'
+}
+
+function isMappedKey(code: string): code is keyof typeof keyMap {
+  return code in keyMap
 }
 
 const ShortcutConfig: React.FC = () => {
@@ -203,7 +207,7 @@ const ShortcutInput: React.FC<{
         }
       } else if (/F\d+/.test(code)) {
         // f1-f12
-      } else if (keyMap[code] !== undefined) {
+      } else if (isMappedKey(code)) {
         code = keyMap[code]
       } else {
         code = ''
@@ -222,7 +226,7 @@ const ShortcutInput: React.FC<{
             try {
               if (await registerShortcut(value, inputValue, action)) {
                 await patchAppConfig({ [action]: inputValue })
-                window.electron.ipcRenderer.send('updateTrayMenu')
+                void emitIpc('desktop://tray-refresh', undefined)
               } else {
                 toast.error(t('common.error.shortcutRegistrationFailed'))
               }

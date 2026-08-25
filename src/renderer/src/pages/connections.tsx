@@ -5,6 +5,9 @@ import {
   getIconDataURL,
   getAppName
 } from '@renderer/utils/ipc'
+import { listenMihomoConnections } from '@renderer/platform/mihomo'
+import { shouldApplyPausableMihomoPayload } from '@renderer/platform/mihomo-stream'
+import { manageListenerRegistration } from '@renderer/platform/tauri'
 import { Key, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Badge,
@@ -81,6 +84,8 @@ const Connections: React.FC = () => {
 
   const activeConnectionsRef = useRef(activeConnections)
   const allConnectionsRef = useRef(allConnections)
+  const isPausedRef = useRef(isPaused)
+  isPausedRef.current = isPaused
 
   const iconRequestQueue = useRef(new Set<string>())
   const processingIcons = useRef(new Set<string>())
@@ -387,8 +392,16 @@ const Connections: React.FC = () => {
   ])
 
   useEffect(() => {
-    const handler = (_e: unknown, ...args: unknown[]): void => {
-      const info = args[0] as IMihomoConnectionsInfo
+    const handler = (info: IMihomoConnectionsInfo | null): void => {
+      if (!shouldApplyPausableMihomoPayload(info, isPausedRef.current)) return
+      if (info === null) {
+        setConnectionsInfo(undefined)
+        setActiveConnections([])
+        setClosedConnections([])
+        setAllConnections([])
+        cachedConnections = []
+        return
+      }
       setConnectionsInfo(info)
 
       if (!info.connections) return
@@ -425,14 +438,8 @@ const Connections: React.FC = () => {
       cachedConnections = sliced
     }
 
-    if (!isPaused) {
-      window.electron.ipcRenderer.on('mihomoConnections', handler)
-    }
-
-    return (): void => {
-      window.electron.ipcRenderer.removeListener('mihomoConnections', handler)
-    }
-  }, [isPaused])
+    return manageListenerRegistration(listenMihomoConnections(handler), 'mihomo://connections')
+  }, [])
 
   const openConnectionDetail = useCallback((connection: IMihomoConnectionDetail): void => {
     setSelected(connection)

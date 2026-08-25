@@ -15,9 +15,12 @@
     "typecheck": "tsc --noEmit -p tsconfig.web.json",
     "dev": "vite",
     "build": "vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "vitest run",
+    "check": "pnpm lint:check && pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
+    "@tauri-apps/api": "2.11.1",
     "@types/d3": "^7.4.3",
     "@types/plist": "^3.0.5",
     "axios": "^1.16.0",
@@ -40,8 +43,11 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@heroui/react": "^2.8.10",
     "@tailwindcss/vite": "^4.3.0",
-    "@tauri-apps/cli": "^2.0.0-rc.18",
+    "@tauri-apps/cli": "^2.11.4",
+    "@testing-library/jest-dom": "6.9.1",
+    "@testing-library/react": "16.3.2",
     "@types/crypto-js": "^4.2.2",
+    "@types/js-yaml": "^4.0.9",
     "@types/node": "^25.6.2",
     "@types/pubsub-js": "^1.8.6",
     "@types/react": "^19.2.14",
@@ -60,6 +66,8 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "form-data": "^4.0.5",
     "framer-motion": "12.23.26",
+    "globals": "17.7.0",
+    "jsdom": "29.1.1",
     "lodash": "^4.18.1",
     "meta-json-schema": "^1.19.24",
     "monaco-yaml": "^5.5.0",
@@ -85,7 +93,8 @@
     "types-pac": "^1.0.3",
     "typescript": "^5.9.3",
     "vite": "^7.3.3",
-    "vite-plugin-monaco-editor": "^1.1.0"
+    "vite-plugin-monaco-editor": "^1.1.0",
+    "vitest": "4.1.10"
   },
   "packageManager": "pnpm@10.27.0"
 }

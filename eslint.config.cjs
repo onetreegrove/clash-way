@@ -1,80 +1,60 @@
-const js = require('@eslint/js')
-const react = require('eslint-plugin-react')
-const reactHooks = require('eslint-plugin-react-hooks')
-const importPlugin = require('eslint-plugin-import')
-const { configs } = require('@electron-toolkit/eslint-config-ts')
+const js = require('@eslint/js');
+const globals = require('globals');
+const importPlugin = require('eslint-plugin-import');
+const react = require('eslint-plugin-react');
+const reactHooks = require('eslint-plugin-react-hooks');
+const tseslint = require('@typescript-eslint/eslint-plugin');
+const tsParser = require('@typescript-eslint/parser');
 
 module.exports = [
   {
-    ignores: ['**/node_modules/**', '**/dist/**', '**/out/**', '**/extra/**', '**/src/native/**']
+    ignores: [
+      'clash-party/**',
+      '.agent/**',
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/out/**',
+      '**/target/**',
+      '**/src/native/**'
+    ]
   },
-
   js.configs.recommended,
-  ...configs.recommended,
-
   {
-    files: ['**/*.{js,jsx,ts,tsx}'],
-    plugins: {
-      react: react,
-      'react-hooks': reactHooks,
-      import: importPlugin
+    files: ['**/*.{ts,tsx}'],
+    languageOptions: {
+      parser: tsParser,
+      parserOptions: {
+        ecmaVersion: 'latest',
+        sourceType: 'module',
+        ecmaFeatures: { jsx: true }
+      },
+      globals: globals.browser
     },
+    plugins: {
+      '@typescript-eslint': tseslint,
+      import: importPlugin,
+      react,
+      'react-hooks': reactHooks
+    },
+    settings: { react: { version: 'detect' } },
     rules: {
       ...react.configs.recommended.rules,
       ...react.configs['jsx-runtime'].rules,
-      // React Hooks 规则
-      'react-hooks/rules-of-hooks': 'error',
-      'react-hooks/exhaustive-deps': 'warn',
-      // Import 规则
-      'import/no-duplicates': 'warn',
-      'import/order': [
-        'warn',
-        {
-          groups: ['builtin', 'external', 'internal', 'parent', 'sibling', 'index'],
-          'newlines-between': 'never'
-        }
-      ],
-      // 代码质量
-      'no-console': ['warn', { allow: ['warn', 'error'] }],
-      'no-debugger': 'warn',
-      eqeqeq: ['error', 'always', { null: 'ignore' }],
-      'prefer-const': 'warn'
-    },
-    settings: {
-      react: {
-        version: 'detect'
-      }
-    },
-    languageOptions: {
-      ...react.configs.recommended.languageOptions
-    }
-  },
-
-  {
-    files: ['**/*.cjs', '**/*.mjs', '**/tailwind.config.js', '**/postcss.config.js'],
-    rules: {
-      '@typescript-eslint/no-require-imports': 'off',
-      '@typescript-eslint/explicit-function-return-type': 'off'
-    }
-  },
-
-  {
-    files: ['**/*.{ts,tsx}'],
-    rules: {
-      '@typescript-eslint/no-unused-vars': [
-        'warn',
-        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }
-      ],
-      '@typescript-eslint/explicit-function-return-type': 'off',
+      ...reactHooks.configs.recommended.rules,
+      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       '@typescript-eslint/no-explicit-any': 'warn',
-      '@typescript-eslint/no-non-null-assertion': 'warn'
+      '@typescript-eslint/no-non-null-assertion': 'warn',
+      'import/no-duplicates': 'warn',
+      'no-console': ['warn', { allow: ['warn', 'error'] }],
+      eqeqeq: ['error', 'always', { null: 'ignore' }]
     }
   },
-
   {
-    files: ['**/logger.ts'],
-    rules: {
-      'no-console': 'off'
-    }
+    files: ['vite.config.ts', '**/*.test.ts', '**/*.test.tsx'],
+    languageOptions: { globals: { ...globals.browser, ...globals.node } }
+  },
+  {
+    files: ['**/*.{js,cjs,mjs}'],
+    languageOptions: { globals: globals.node }
   }
-]
+];

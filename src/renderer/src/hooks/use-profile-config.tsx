@@ -1,20 +1,20 @@
 import React, { ReactNode, useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { showError } from '@renderer/utils/error-display'
+import { getProfileConfig, setProfileConfig as set } from '@renderer/platform/config'
 import {
   addProfileItem as add,
   changeCurrentProfile as change,
-  getProfileConfig,
   removeProfileItem as remove,
-  setProfileConfig as set,
   updateProfileItem as update
-} from '@renderer/utils/ipc'
+} from '@renderer/platform/profiles'
+import { emitIpc } from '@renderer/utils/ipc'
 import { createConfigContext } from './create-config-context'
 
 const { Provider, useConfig } = createConfigContext<IProfileConfig>({
   swrKey: 'getProfileConfig',
   fetcher: getProfileConfig,
-  ipcEvent: 'profileConfigUpdated'
+  ipcEvent: 'config://profiles-changed'
 })
 
 interface ProfileConfigContextType {
@@ -50,10 +50,11 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
           await action()
         } catch (e) {
           await showError(e, t(errorKey))
+          throw e
         } finally {
           mutate()
           if (updateTray) {
-            window.electron.ipcRenderer.send('updateTrayMenu')
+            void emitIpc('desktop://tray-refresh', undefined)
           }
         }
       },
@@ -62,24 +63,33 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
 
   const setProfileConfig = useCallback(
     (cfg: IProfileConfig) =>
-      withErrorHandling(() => set(cfg), 'common.error.saveProfileConfigFailed')(),
+      withErrorHandling(async () => {
+        await set(cfg)
+      }, 'common.error.saveProfileConfigFailed')(),
     [withErrorHandling]
   )
 
   const addProfileItem = useCallback(
     (item: Partial<IProfileItem>) =>
-      withErrorHandling(() => add(item), 'common.error.addProfileFailed')(),
+      withErrorHandling(async () => {
+        await add(item)
+      }, 'common.error.addProfileFailed')(),
     [withErrorHandling]
   )
 
   const removeProfileItem = useCallback(
-    (id: string) => withErrorHandling(() => remove(id), 'common.error.deleteProfileFailed')(),
+    (id: string) =>
+      withErrorHandling(async () => {
+        await remove(id)
+      }, 'common.error.deleteProfileFailed')(),
     [withErrorHandling]
   )
 
   const updateProfileItem = useCallback(
     (item: IProfileItem) =>
-      withErrorHandling(() => update(item), 'common.error.updateProfileFailed')(),
+      withErrorHandling(async () => {
+        await update(item)
+      }, 'common.error.updateProfileFailed')(),
     [withErrorHandling]
   )
 
@@ -90,7 +100,7 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
       const targetId = targetProfileId.current
       targetProfileId.current = null
 
-      pendingTask.current = change(targetId)
+      pendingTask.current = change(targetId).then(() => undefined)
       try {
         await pendingTask.current
       } catch (e) {
@@ -113,7 +123,7 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
 
       if (config) {
         mutate({ ...config, current: id }, false)
-        window.electron.ipcRenderer.send('updateTrayMenu')
+        void emitIpc('desktop://tray-refresh', undefined)
       }
 
       targetProfileId.current = id

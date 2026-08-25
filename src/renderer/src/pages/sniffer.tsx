@@ -10,6 +10,8 @@ import React, { ReactNode, useState } from 'react'
 import { MdDeleteForever } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
 
+type SnifferListKey = 'skipDomain' | 'forceDomain' | 'skipDstAddress' | 'skipSrcAddress'
+
 const Sniffer: React.FC = () => {
   const { t } = useTranslation()
   const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
@@ -86,7 +88,7 @@ const Sniffer: React.FC = () => {
       }
     })
   }
-  const handleListChange = (type: string, value: string, index: number): void => {
+  const handleListChange = (type: SnifferListKey, value: string, index: number): void => {
     const list = [...values[type]]
     if (value.trim()) {
       if (index < list.length) {
@@ -99,7 +101,7 @@ const Sniffer: React.FC = () => {
     }
     setValues({ ...values, [type]: list })
   }
-  const renderListInputs = (type: string, placeholder: string): ReactNode => {
+  const renderListInputs = (type: SnifferListKey, placeholder: string): ReactNode => {
     const currentItems = values[type]
     const showNewLine = currentItems.every((item: string) => item.trim() !== '')
 
@@ -109,7 +111,7 @@ const Sniffer: React.FC = () => {
           fullWidth
           size="sm"
           placeholder={placeholder}
-          value={typeof item === 'string' ? item : item.domain}
+          value={item}
           onValueChange={(v) => handleListChange(type, v, index)}
         />
         {index < values[type].length && (

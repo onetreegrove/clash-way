@@ -1,330 +1,234 @@
-import {
-  Modal,
-  ModalContent,
-  ModalHeader,
-  ModalBody,
-  ModalFooter,
-  Button,
-  Dropdown,
-  DropdownTrigger,
-  DropdownMenu,
-  DropdownItem
-} from '@heroui/react'
-import React from 'react'
-import { calcTraffic } from '@renderer/utils/calc'
-import dayjs from '@renderer/utils/dayjs'
-import { BiCopy } from 'react-icons/bi'
-import { useTranslation } from 'react-i18next'
-import SettingItem from '../base/base-setting-item'
+import React, { useEffect, useState, useCallback } from 'react'
+import { createPortal } from 'react-dom'
+import { IoCheckmark, IoClose, IoAlertSharp, IoInformationSharp, IoCopy } from 'react-icons/io5'
+import i18next from 'i18next'
 
-interface Props {
-  connection: IMihomoConnectionDetail
-  onClose: () => void
+type ToastType = 'success' | 'error' | 'warning' | 'info'
+
+interface ToastData {
+  id: string
+  type: ToastType
+  title?: string
+  message: string
+  duration?: number
+  exiting?: boolean
+  detailed?: boolean
 }
 
-const CopyableSettingItem: React.FC<{
-  title: string
-  value: string | string[]
-  displayName?: string
-  prefix?: string[]
-}> = ({ title, value, displayName, prefix = [] }) => {
-  const { t } = useTranslation()
-  const getSubDomains = (domain: string): string[] =>
-    domain.split('.').length <= 2
-      ? [domain]
-      : domain
-          .split('.')
-          .map((_, i, parts) => parts.slice(i).join('.'))
-          .slice(0, -1)
-  const isIPv6 = (ip: string) => ip.includes(':')
+type ToastListener = (toasts: ToastData[]) => void
 
-  const menuItems = [
-    { key: 'raw', text: displayName || (Array.isArray(value) ? value.join(', ') : value) },
-    ...(Array.isArray(value)
-      ? value
-          .map((v, i) => {
-            const p = prefix[i]
-            if (!p || !v) return null
+let toasts: ToastData[] = []
+let listeners: ToastListener[] = []
 
-            if (p === 'DOMAIN-SUFFIX') {
-              return getSubDomains(v).map((subV) => ({
-                key: `${p},${subV}`,
-                text: `${p},${subV}`
-              }))
-            }
+const notifyListeners = (): void => {
+  listeners.forEach((listener) => listener([...toasts]))
+}
 
-            if (p === 'IP-ASN' || p === 'SRC-IP-ASN') {
-              return {
-                key: `${p},${v.split(' ')[0]}`,
-                text: `${p},${v.split(' ')[0]}`
-              }
-            }
+const addToast = (type: ToastType, message: string, title?: string, duration = 1500): void => {
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  toasts = [...toasts.slice(-4), { id, type, message, title, duration }]
+  notifyListeners()
+}
 
-            const suffix =
-              p === 'IP-CIDR' || p === 'SRC-IP-CIDR' ? (isIPv6(v) ? '/128' : '/32') : ''
-            return {
-              key: `${p},${v}${suffix}`,
-              text: `${p},${v}${suffix}`
-            }
-          })
-          .filter(Boolean)
-          .flat()
-      : prefix
-          .map((p) => {
-            const v = value as string
-            if (p === 'DOMAIN-SUFFIX') {
-              return getSubDomains(v).map((subV) => ({
-                key: `${p},${subV}`,
-                text: `${p},${subV}`
-              }))
-            }
+const markExiting = (id: string): void => {
+  toasts = toasts.map((t) => (t.id === id ? { ...t, exiting: true } : t))
+  notifyListeners()
+}
 
-            if (p === 'IP-ASN' || p === 'SRC-IP-ASN') {
-              return {
-                key: `${p},${v.split(' ')[0]}`,
-                text: `${p},${v.split(' ')[0]}`
-              }
-            }
+const removeToast = (id: string): void => {
+  toasts = toasts.filter((t) => t.id !== id)
+  notifyListeners()
+}
 
-            const suffix =
-              p === 'IP-CIDR' || p === 'SRC-IP-CIDR' ? (isIPv6(v) ? '/128' : '/32') : ''
-            return {
-              key: `${p},${v}${suffix}`,
-              text: `${p},${v}${suffix}`
-            }
-          })
-          .flat())
-  ]
+const addDetailedToast = (type: ToastType, message: string, title?: string): void => {
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  toasts = [...toasts.slice(-4), { id, type, message, title, duration: 8000, detailed: true }]
+  notifyListeners()
+}
+
+export const toast = {
+  success: (message: string, title?: string): void => addToast('success', message, title),
+  error: (message: string, title?: string): void => addToast('error', message, title, 1800),
+  warning: (message: string, title?: string): void => addToast('warning', message, title),
+  info: (message: string, title?: string): void => addToast('info', message, title),
+  detailedError: (message: string, title?: string): void =>
+    addDetailedToast('error', message, title)
+}
+
+const ToastItem: React.FC<{
+  data: ToastData
+  onRemove: (id: string) => void
+}> = ({ data, onRemove }) => {
+  useEffect(() => {
+    if (data.detailed) return
+    const duration = data.duration || 3500
+    const exitTimer = setTimeout(() => markExiting(data.id), duration - 200)
+    const removeTimer = setTimeout(() => onRemove(data.id), duration)
+    return () => {
+      clearTimeout(exitTimer)
+      clearTimeout(removeTimer)
+    }
+  }, [data.id, data.duration, data.detailed, onRemove])
+
+  const theme: Record<ToastType, { icon: React.ReactNode; bg: string; iconBg: string }> = {
+    success: {
+      icon: <IoCheckmark className="text-white text-sm" />,
+      bg: 'bg-content1',
+      iconBg: 'bg-success'
+    },
+    error: {
+      icon: <IoClose className="text-white text-sm" />,
+      bg: 'bg-content1',
+      iconBg: 'bg-danger'
+    },
+    warning: {
+      icon: <IoAlertSharp className="text-white text-sm" />,
+      bg: 'bg-content1',
+      iconBg: 'bg-warning'
+    },
+    info: {
+      icon: <IoInformationSharp className="text-white text-sm" />,
+      bg: 'bg-content1',
+      iconBg: 'bg-primary'
+    }
+  }
+
+  const { icon, iconBg } = theme[data.type]
+  const duration = data.duration || 3500
+
+  const handleClose = (): void => {
+    markExiting(data.id)
+    setTimeout(() => onRemove(data.id), 150)
+  }
+
+  const [copied, setCopied] = useState(false)
+  const handleCopy = async (): Promise<void> => {
+    await navigator.clipboard.writeText(data.message)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
+  if (data.detailed) {
+    return (
+      <div
+        className={`
+          relative flex flex-col gap-3 p-4
+          bg-content1 rounded-xl
+          shadow-xl border border-danger/30
+          ${data.exiting ? 'toast-exit' : 'toast-enter'}
+        `}
+        style={{ width: 480 }}
+      >
+        <div className="flex items-center justify-between overflow-visible">
+          <div className="flex items-center gap-3">
+            <div
+              className={`flex-shrink-0 w-8 h-8 ${iconBg} rounded-full flex items-center justify-center`}
+            >
+              {icon}
+            </div>
+            <p className="text-base font-semibold text-foreground">
+              {data.title || i18next.t('common.error.default')}
+            </p>
+          </div>
+          <div className="relative" style={{ zIndex: 99999 }}>
+            <button
+              onClick={handleCopy}
+              className="p-2 rounded-lg hover:bg-default-200 transition-colors"
+            >
+              <div className="relative w-4 h-4">
+                <IoCopy
+                  className={`absolute inset-0 text-base text-foreground-500 transition-all duration-200 ${copied ? 'opacity-0 scale-50' : 'opacity-100 scale-100'}`}
+                />
+                <IoCheckmark
+                  className={`absolute inset-0 text-base text-success transition-all duration-200 ${copied ? 'opacity-100 scale-100' : 'opacity-0 scale-50'}`}
+                />
+              </div>
+            </button>
+            <div
+              className={`absolute top-full mt-1 left-1/2 -translate-x-1/2 px-2 py-1 text-xs text-foreground bg-content2 border border-default-200 rounded shadow-md whitespace-nowrap transition-all duration-200 ${copied ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-1 pointer-events-none'}`}
+              style={{ zIndex: 99999 }}
+            >
+              {i18next.t('common.copied')}
+            </div>
+          </div>
+        </div>
+        <div className="bg-default-100 rounded-lg p-3 max-h-60 overflow-y-auto scrollbar-thin">
+          <pre className="text-xs text-foreground-600 whitespace-pre-wrap break-words font-mono select-text leading-relaxed">
+            {data.message}
+          </pre>
+        </div>
+        <button
+          onClick={handleClose}
+          className="self-end px-4 py-1.5 text-sm font-medium text-white bg-danger rounded-lg hover:bg-danger/90 transition-colors"
+        >
+          {i18next.t('common.ok')}
+        </button>
+      </div>
+    )
+  }
 
   return (
-    <SettingItem
-      title={title}
-      actions={
-        <Dropdown>
-          <DropdownTrigger>
-            <Button title={t('connections.detail.copyRule')} isIconOnly size="sm" variant="light">
-              <BiCopy className="text-lg" />
-            </Button>
-          </DropdownTrigger>
-          <DropdownMenu
-            onAction={(key) =>
-              navigator.clipboard.writeText(
-                key === 'raw' ? (Array.isArray(value) ? value.join(', ') : value) : (key as string)
-              )
-            }
-          >
-            {menuItems
-              .filter((item) => item !== null)
-              .map(({ key, text }) => (
-                <DropdownItem key={key}>{text}</DropdownItem>
-              ))}
-          </DropdownMenu>
-        </Dropdown>
-      }
+    <div
+      className={`
+        relative overflow-hidden
+        flex items-center gap-3 p-3
+        bg-content1/80 rounded-large
+        shadow-large border border-default-200/50
+        backdrop-blur-xl backdrop-saturate-150
+        ${data.exiting ? 'toast-exit' : 'toast-enter'}
+      `}
+      style={{ width: 340 }}
     >
-      {displayName || (Array.isArray(value) ? value.join(', ') : value)}
-    </SettingItem>
+      <div
+        className={`flex-shrink-0 w-7 h-7 ${iconBg} rounded-full flex items-center justify-center`}
+      >
+        {icon}
+      </div>
+      <div className="flex-1 min-w-0">
+        {data.title && <p className="text-sm font-medium text-foreground">{data.title}</p>}
+        <p className="text-sm text-foreground-500 break-words select-text">{data.message}</p>
+      </div>
+      <button
+        onClick={handleClose}
+        className="flex-shrink-0 p-1 rounded-full hover:bg-default-200/60 transition-colors"
+      >
+        <IoClose className="text-base text-foreground-400" />
+      </button>
+      <div
+        className={`absolute bottom-0 left-0 h-[2px] ${iconBg} toast-progress`}
+        style={{ animationDuration: `${duration}ms` }}
+      />
+    </div>
   )
 }
 
-const ConnectionDetailModal: React.FC<Props> = (props) => {
-  const { connection, onClose } = props
-  const { t } = useTranslation()
+export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [currentToasts, setCurrentToasts] = useState<ToastData[]>([])
+
+  const handleRemove = useCallback((id: string) => {
+    removeToast(id)
+  }, [])
+
+  useEffect(() => {
+    const listener: ToastListener = (newToasts) => setCurrentToasts(newToasts)
+    listeners.push(listener)
+    return () => {
+      listeners = listeners.filter((l) => l !== listener)
+    }
+  }, [])
 
   return (
-    <Modal
-      backdrop="blur"
-      classNames={{ backdrop: 'top-[48px]' }}
-      size="xl"
-      hideCloseButton
-      isOpen={true}
-      onOpenChange={onClose}
-      scrollBehavior="inside"
-    >
-      <ModalContent className="flag-emoji break-all">
-        <ModalHeader className="flex app-drag">{t('connections.detail.title')}</ModalHeader>
-        <ModalBody>
-          <SettingItem title={t('connections.detail.establishTime')}>
-            {dayjs(connection.start).fromNow()}
-          </SettingItem>
-          <SettingItem title={t('connections.detail.rule')}>
-            {connection.rule}
-            {connection.rulePayload ? `(${connection.rulePayload})` : ''}
-          </SettingItem>
-          <SettingItem title={t('connections.detail.proxyChain')}>
-            {[...connection.chains].reverse().join('>>')}
-          </SettingItem>
-          <SettingItem title={t('connections.uploadSpeed')}>
-            {calcTraffic(connection.uploadSpeed || 0)}/s
-          </SettingItem>
-          <SettingItem title={t('connections.downloadSpeed')}>
-            {calcTraffic(connection.downloadSpeed || 0)}/s
-          </SettingItem>
-          <SettingItem title={t('connections.uploadAmount')}>
-            {calcTraffic(connection.upload)}
-          </SettingItem>
-          <SettingItem title={t('connections.downloadAmount')}>
-            {calcTraffic(connection.download)}
-          </SettingItem>
-          <CopyableSettingItem
-            title={t('connections.detail.connectionType')}
-            value={[connection.metadata.type, connection.metadata.network]}
-            displayName={`${connection.metadata.type}(${connection.metadata.network})`}
-            prefix={['IN-TYPE', 'NETWORK']}
-          />
-          {connection.metadata.host && (
-            <CopyableSettingItem
-              title={t('connections.detail.host')}
-              value={connection.metadata.host}
-              prefix={['DOMAIN', 'DOMAIN-SUFFIX']}
-            />
-          )}
-          {connection.metadata.sniffHost && (
-            <CopyableSettingItem
-              title={t('connections.detail.sniffHost')}
-              value={connection.metadata.sniffHost}
-              prefix={['DOMAIN', 'DOMAIN-SUFFIX']}
-            />
-          )}
-          {connection.metadata.process && (
-            <CopyableSettingItem
-              title={t('connections.detail.processName')}
-              value={[
-                connection.metadata.process,
-                ...(connection.metadata.uid ? [connection.metadata.uid.toString()] : [])
-              ]}
-              displayName={`${connection.metadata.process}${connection.metadata.uid ? `(${connection.metadata.uid})` : ''}`}
-              prefix={['PROCESS-NAME', ...(connection.metadata.uid ? ['UID'] : [])]}
-            />
-          )}
-          {connection.metadata.processPath && (
-            <CopyableSettingItem
-              title={t('connections.detail.processPath')}
-              value={connection.metadata.processPath}
-              prefix={['PROCESS-PATH']}
-            />
-          )}
-          {connection.metadata.sourceIP && (
-            <CopyableSettingItem
-              title={t('connections.detail.sourceIP')}
-              value={connection.metadata.sourceIP}
-              prefix={['SRC-IP-CIDR']}
-            />
-          )}
-          {connection.metadata.sourceGeoIP && connection.metadata.sourceGeoIP.length > 0 && (
-            <CopyableSettingItem
-              title={t('connections.detail.sourceGeoIP')}
-              value={connection.metadata.sourceGeoIP}
-              prefix={['SRC-GEOIP']}
-            />
-          )}
-          {connection.metadata.sourceIPASN && (
-            <CopyableSettingItem
-              title={t('connections.detail.sourceASN')}
-              value={connection.metadata.sourceIPASN}
-              prefix={['SRC-IP-ASN']}
-            />
-          )}
-          {connection.metadata.destinationIP && (
-            <CopyableSettingItem
-              title={t('connections.detail.destinationIP')}
-              value={connection.metadata.destinationIP}
-              prefix={['IP-CIDR']}
-            />
-          )}
-          {connection.metadata.destinationGeoIP &&
-            connection.metadata.destinationGeoIP.length > 0 && (
-              <CopyableSettingItem
-                title={t('connections.detail.destinationGeoIP')}
-                value={connection.metadata.destinationGeoIP}
-                prefix={['GEOIP']}
-              />
-            )}
-          {connection.metadata.destinationIPASN && (
-            <CopyableSettingItem
-              title={t('connections.detail.destinationASN')}
-              value={connection.metadata.destinationIPASN}
-              prefix={['IP-ASN']}
-            />
-          )}
-          {connection.metadata.sourcePort && (
-            <CopyableSettingItem
-              title={t('connections.detail.sourcePort')}
-              value={connection.metadata.sourcePort}
-              prefix={['SRC-PORT']}
-            />
-          )}
-          {connection.metadata.destinationPort && (
-            <CopyableSettingItem
-              title={t('connections.detail.destinationPort')}
-              value={connection.metadata.destinationPort}
-              prefix={['DST-PORT']}
-            />
-          )}
-          {connection.metadata.inboundIP && (
-            <CopyableSettingItem
-              title={t('connections.detail.inboundIP')}
-              value={connection.metadata.inboundIP}
-              prefix={['SRC-IP-CIDR']}
-            />
-          )}
-          {connection.metadata.inboundPort && (
-            <CopyableSettingItem
-              title={t('connections.detail.inboundPort')}
-              value={connection.metadata.inboundPort}
-              prefix={['IN-PORT']}
-            />
-          )}
-          {connection.metadata.inboundName && (
-            <CopyableSettingItem
-              title={t('connections.detail.inboundName')}
-              value={connection.metadata.inboundName}
-              prefix={['IN-NAME']}
-            />
-          )}
-          {connection.metadata.inboundUser && (
-            <CopyableSettingItem
-              title={t('connections.detail.inboundUser')}
-              value={connection.metadata.inboundUser}
-              prefix={['IN-USER']}
-            />
-          )}
-
-          <CopyableSettingItem
-            title={t('connections.detail.dscp')}
-            value={connection.metadata.dscp.toString()}
-            prefix={['DSCP']}
-          />
-
-          {connection.metadata.remoteDestination && (
-            <SettingItem title={t('connections.detail.remoteDestination')}>
-              {connection.metadata.remoteDestination}
-            </SettingItem>
-          )}
-          {connection.metadata.dnsMode && (
-            <SettingItem title={t('connections.detail.dnsMode')}>
-              {connection.metadata.dnsMode}
-            </SettingItem>
-          )}
-          {connection.metadata.specialProxy && (
-            <SettingItem title={t('connections.detail.specialProxy')}>
-              {connection.metadata.specialProxy}
-            </SettingItem>
-          )}
-          {connection.metadata.specialRules && (
-            <SettingItem title={t('connections.detail.specialRules')}>
-              {connection.metadata.specialRules}
-            </SettingItem>
-          )}
-        </ModalBody>
-        <ModalFooter>
-          <Button size="sm" variant="light" onPress={onClose}>
-            {t('connections.detail.close')}
-          </Button>
-        </ModalFooter>
-      </ModalContent>
-    </Modal>
+    <>
+      {children}
+      {currentToasts.length > 0 &&
+        createPortal(
+          <div className="fixed top-[60px] right-4 z-[9999] flex flex-col gap-2">
+            {currentToasts.map((t) => (
+              <ToastItem key={t.id} data={t} onRemove={handleRemove} />
+            ))}
+          </div>,
+          document.body
+        )}
+    </>
   )
 }
-
-export default ConnectionDetailModal

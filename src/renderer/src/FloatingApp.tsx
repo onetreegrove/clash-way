@@ -2,16 +2,16 @@ import { useEffect, useMemo, useState, useCallback } from 'react'
 import MihomoIcon from './components/base/mihomo-icon'
 import { calcTraffic } from './utils/calc'
 import { showContextMenu, triggerMainWindow } from './utils/ipc'
+import { listenMihomoTraffic } from './platform/mihomo'
+import { manageListenerRegistration } from './platform/tauri'
 import { useAppConfig } from './hooks/use-app-config'
-import { useControledMihomoConfig } from './hooks/use-controled-mihomo-config'
+import { useTunState } from './hooks/use-tun-state'
 
 const FloatingApp: React.FC = () => {
   const { appConfig } = useAppConfig()
-  const { controledMihomoConfig } = useControledMihomoConfig()
   const { sysProxy, spinFloatingIcon = true } = appConfig || {}
-  const { tun } = controledMihomoConfig || {}
   const sysProxyEnabled = sysProxy?.enable
-  const tunEnabled = tun?.enable
+  const tunEnabled = useTunState()?.effectiveEnabled ?? false
 
   const [upload, setUpload] = useState(0)
   const [download, setDownload] = useState(0)
@@ -48,17 +48,13 @@ const FloatingApp: React.FC = () => {
     }
   }, [spinSpeed, spinFloatingIcon])
 
-  const handleTraffic = useCallback((_e: unknown, ...args: unknown[]) => {
-    const info = args[0] as IMihomoTrafficInfo
-    setUpload(info.up)
-    setDownload(info.down)
+  const handleTraffic = useCallback((info: IMihomoTrafficInfo | null) => {
+    setUpload(info?.up ?? 0)
+    setDownload(info?.down ?? 0)
   }, [])
 
   useEffect(() => {
-    window.electron.ipcRenderer.on('mihomoTraffic', handleTraffic)
-    return (): void => {
-      window.electron.ipcRenderer.removeListener('mihomoTraffic', handleTraffic)
-    }
+    return manageListenerRegistration(listenMihomoTraffic(handleTraffic), 'mihomo://traffic')
   }, [handleTraffic])
 
   return (

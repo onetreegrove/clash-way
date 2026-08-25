@@ -1,11 +1,12 @@
 import { Card, CardBody, CardHeader } from '@heroui/react'
 import React from 'react'
 
-const colorMap = {
+const colorMap: Record<LogLevel, string> = {
   error: 'danger',
   warning: 'warning',
   info: 'primary',
-  debug: 'default'
+  debug: 'default',
+  silent: 'default'
 }
 const LogItem: React.FC<IMihomoLogInfo & { index: number }> = (props) => {
   const { type, payload, time, index } = props

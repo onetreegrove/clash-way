@@ -4,14 +4,15 @@ import {
   Dropdown,
   DropdownItem,
   DropdownMenu,
-  DropdownTrigger,
-  Input
+  DropdownTrigger
 } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
 import { toast } from '@renderer/components/base/toast'
+import ProfileItem from '@renderer/components/profiles/profile-item'
+import EditInfoModal from '@renderer/components/profiles/edit-info-modal'
+import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { getFilePath, readTextFile } from '@renderer/utils/ipc'
 import { useEffect, useRef, useState } from 'react'
-import { MdContentPaste } from 'react-icons/md'
 import {
   DndContext,
   closestCenter,
@@ -21,46 +22,25 @@ import {
   DragEndEvent
 } from '@dnd-kit/core'
 import { SortableContext } from '@dnd-kit/sortable'
-import { useOverrideConfig } from '@renderer/hooks/use-override-config'
-import OverrideItem from '@renderer/components/override/override-item'
 import { FaPlus } from 'react-icons/fa6'
-import { HiOutlineDocumentText } from 'react-icons/hi'
-import { RiArchiveLine } from 'react-icons/ri'
 import { useTranslation } from 'react-i18next'
 
-const Override: React.FC = () => {
+const Profiles: React.FC = () => {
   const { t } = useTranslation()
   const {
-    overrideConfig,
-    setOverrideConfig,
-    addOverrideItem,
-    updateOverrideItem,
-    removeOverrideItem,
-    mutateOverrideConfig
-  } = useOverrideConfig()
-  const { items = [] } = overrideConfig || {}
+    profileConfig,
+    setProfileConfig,
+    addProfileItem,
+    updateProfileItem,
+    removeProfileItem,
+    changeCurrentProfile,
+    mutateProfileConfig
+  } = useProfileConfig()
+  const { current, items = [] } = profileConfig || {}
   const [sortedItems, setSortedItems] = useState(items)
-  const [importing, setImporting] = useState(false)
+  const [openInfoImport, setOpenInfoImport] = useState(false)
   const [fileOver, setFileOver] = useState(false)
-  const [url, setUrl] = useState('')
   const sensors = useSensors(useSensor(PointerSensor))
-  const handleImport = async (): Promise<void> => {
-    setImporting(true)
-    try {
-      const urlObj = new URL(url)
-      const name = urlObj.pathname.split('/').pop()
-      await addOverrideItem({
-        name: name ? decodeURIComponent(name) : undefined,
-        type: 'remote',
-        url,
-        ext: urlObj.pathname.endsWith('.js') ? 'js' : 'yaml'
-      })
-    } catch (e) {
-      toast.error(t('override.error.importFailed', { error: String(e) }))
-    } finally {
-      setImporting(false)
-    }
-  }
   const pageRef = useRef<HTMLDivElement>(null)
 
   const onDragEnd = async (event: DragEndEvent): Promise<void> => {
@@ -70,16 +50,16 @@ const Override: React.FC = () => {
         const newOrder = sortedItems.slice()
         const activeIndex = newOrder.findIndex((item) => item.id === active.id)
         const overIndex = newOrder.findIndex((item) => item.id === over.id)
-        newOrder.splice(activeIndex, 1)
-        newOrder.splice(overIndex, 0, items[activeIndex])
+        const [movedItem] = newOrder.splice(activeIndex, 1)
+        newOrder.splice(overIndex, 0, movedItem)
         setSortedItems(newOrder)
-        await setOverrideConfig({ items: newOrder })
+        await setProfileConfig({ current, items: newOrder })
       }
     }
   }
 
-  const addOverrideItemRef = useRef(addOverrideItem)
-  addOverrideItemRef.current = addOverrideItem
+  const addProfileItemRef = useRef(addProfileItem)
+  addProfileItemRef.current = addProfileItem
 
   const tRef = useRef(t)
   tRef.current = t
@@ -105,20 +85,15 @@ const Override: React.FC = () => {
       event.stopPropagation()
       if (event.dataTransfer?.files) {
         const file = event.dataTransfer.files[0]
-        if (file.name.endsWith('.js') || file.name.endsWith('.yaml')) {
-          const content = await readTextFile((file as File & { path: string }).path)
+        if (file.name.endsWith('.yml') || file.name.endsWith('.yaml')) {
           try {
-            await addOverrideItemRef.current({
-              name: file.name,
-              type: 'local',
-              file: content,
-              ext: file.name.endsWith('.js') ? 'js' : 'yaml'
-            })
-          } finally {
-            setFileOver(false)
+            const content = await file.text()
+            await addProfileItemRef.current({ name: file.name, type: 'local', file: content })
+          } catch (e) {
+            toast.error(String(e))
           }
         } else {
-          toast.warning(tRef.current('override.unsupportedFileType'))
+          toast.warning(tRef.current('profiles.error.unsupportedFileType'))
         }
       }
       setFileOver(false)
@@ -140,116 +115,60 @@ const Override: React.FC = () => {
   }, [items])
 
   return (
-    <BasePage
-      ref={pageRef}
-      title={t('override.title')}
-      header={
-        <>
-          <Button
-            size="sm"
-            variant="light"
-            title={t('override.docs')}
-            isIconOnly
-            className="app-nodrag"
-            onPress={() => {
-              open('https://clashparty.org/docs/guide/override')
-            }}
-          >
-            <HiOutlineDocumentText className="text-lg" />
-          </Button>
-          <Button
-            className="app-nodrag"
-            title={t('override.repository')}
-            isIconOnly
-            variant="light"
-            size="sm"
-            onPress={() => {
-              open('https://github.com/mihomo-party-org/override-hub')
-            }}
-          >
-            <RiArchiveLine className="text-lg" />
-          </Button>
-        </>
-      }
-    >
-      <div className="sticky top-0 z-40 bg-background">
-        <div className="flex p-2">
-          <Input
-            size="sm"
-            placeholder={t('override.input.placeholder')}
-            value={url}
-            onValueChange={setUrl}
-            endContent={
-              <Button
-                size="sm"
-                isIconOnly
-                variant="light"
-                onPress={() => {
-                  navigator.clipboard.readText().then((text) => {
-                    setUrl(text)
-                  })
+    <BasePage ref={pageRef} title={t('profiles.title')}>
+      {openInfoImport && (
+        <EditInfoModal
+          mode="import"
+          item={{
+            id: '',
+            name: '',
+            type: 'local',
+            override: [],
+            file: ''
+          }}
+          addProfileItem={addProfileItem}
+          onClose={() => setOpenInfoImport(false)}
+        />
+      )}
+      <div className="sticky profiles-sticky top-0 z-40 bg-background">
+        <div className="flex flex-col gap-2 p-2">
+          <div className="flex justify-end gap-2">
+            <Dropdown>
+              <DropdownTrigger>
+                <Button className="new-profile" size="sm" isIconOnly color="primary">
+                  <FaPlus />
+                </Button>
+              </DropdownTrigger>
+              <DropdownMenu
+                onAction={async (key) => {
+                  if (key === 'open') {
+                    try {
+                      const files = await getFilePath(['yml', 'yaml'])
+                      if (files?.length) {
+                        const content = await readTextFile(files[0])
+                        const fileName = files[0].split('/').pop()?.split('\\').pop()
+                        await addProfileItem({ name: fileName, type: 'local', file: content })
+                      }
+                    } catch (e) {
+                      toast.error(String(e))
+                    }
+                  } else if (key === 'new') {
+                    await addProfileItem({
+                      name: t('profiles.newProfile'),
+                      type: 'local',
+                      file: 'proxies: []\nproxy-groups: []\nrules: []'
+                    })
+                  } else if (key === 'import') {
+                    setOpenInfoImport(true)
+                  }
                 }}
               >
-                <MdContentPaste className="text-lg" />
-              </Button>
-            }
-          />
-          <Button
-            size="sm"
-            color="primary"
-            className="ml-2"
-            isDisabled={url === ''}
-            isLoading={importing}
-            onPress={handleImport}
-          >
-            {t('override.import')}
-          </Button>
-          <Dropdown>
-            <DropdownTrigger>
-              <Button className="ml-2" size="sm" isIconOnly color="primary">
-                <FaPlus />
-              </Button>
-            </DropdownTrigger>
-            <DropdownMenu
-              onAction={async (key) => {
-                if (key === 'open') {
-                  try {
-                    const files = await getFilePath(['js', 'yaml'])
-                    if (files?.length) {
-                      const content = await readTextFile(files[0])
-                      const fileName = files[0].split('/').pop()?.split('\\').pop()
-                      await addOverrideItem({
-                        name: fileName,
-                        type: 'local',
-                        file: content,
-                        ext: fileName?.endsWith('.js') ? 'js' : 'yaml'
-                      })
-                    }
-                  } catch (e) {
-                    toast.error(String(e))
-                  }
-                } else if (key === 'new-yaml') {
-                  await addOverrideItem({
-                    name: t('override.newFile.yaml'),
-                    type: 'local',
-                    file: t('override.defaultContent.yaml'),
-                    ext: 'yaml'
-                  })
-                } else if (key === 'new-js') {
-                  await addOverrideItem({
-                    name: t('override.newFile.js'),
-                    type: 'local',
-                    file: t('override.defaultContent.js'),
-                    ext: 'js'
-                  })
-                }
-              }}
-            >
-              <DropdownItem key="open">{t('override.actions.open')}</DropdownItem>
-              <DropdownItem key="new-yaml">{t('override.actions.newYaml')}</DropdownItem>
-              <DropdownItem key="new-js">{t('override.actions.newJs')}</DropdownItem>
-            </DropdownMenu>
-          </Dropdown>
+                <DropdownItem key="import">{t('profiles.import')}</DropdownItem>
+                <DropdownItem key="open">{t('profiles.open')}</DropdownItem>
+                <DropdownItem key="new">{t('profiles.new')}</DropdownItem>
+              </DropdownMenu>
+            </Dropdown>
+          </div>
         </div>
         <Divider />
       </div>
@@ -263,13 +182,16 @@ const Override: React.FC = () => {
             })}
           >
             {sortedItems.map((item) => (
-              <OverrideItem
+              <ProfileItem
                 key={item.id}
-                addOverrideItem={addOverrideItem}
-                removeOverrideItem={removeOverrideItem}
-                mutateOverrideConfig={mutateOverrideConfig}
-                updateOverrideItem={updateOverrideItem}
+                isCurrent={item.id === current}
+                removeProfileItem={removeProfileItem}
+                mutateProfileConfig={mutateProfileConfig}
+                updateProfileItem={updateProfileItem}
                 info={item}
+                onPress={async () => {
+                  await changeCurrentProfile(item.id)
+                }}
               />
             ))}
           </SortableContext>
@@ -279,4 +201,4 @@ const Override: React.FC = () => {
   )
 }
 
-export default Override
+export default Profiles

@@ -1,9 +1,8 @@
 import React, { ReactNode, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { showError } from '@renderer/utils/error-display'
+import { getOverrideConfig, setOverrideConfig as set } from '@renderer/platform/config'
 import {
-  getOverrideConfig,
-  setOverrideConfig as set,
   addOverrideItem as add,
   removeOverrideItem as remove,
   updateOverrideItem as update
@@ -13,7 +12,7 @@ import { createConfigContext } from './create-config-context'
 const { Provider, useConfig } = createConfigContext<IOverrideConfig>({
   swrKey: 'getOverrideConfig',
   fetcher: getOverrideConfig,
-  ipcEvent: 'overrideConfigUpdated'
+  ipcEvent: 'config://overrides-changed'
 })
 
 interface OverrideConfigContextType {
@@ -54,7 +53,9 @@ const OverrideConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ child
 
   const setOverrideConfig = useCallback(
     (cfg: IOverrideConfig) =>
-      withErrorHandling(() => set(cfg), 'common.error.saveOverrideConfigFailed')(),
+      withErrorHandling(async () => {
+        await set(cfg)
+      }, 'common.error.saveOverrideConfigFailed')(),
     [withErrorHandling]
   )
 

@@ -6,8 +6,13 @@ import SettingItem from '@renderer/components/base/base-setting-item'
 import PacEditorModal from '@renderer/components/sysproxy/pac-editor-modal'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { platform } from '@renderer/utils/init'
-import { openUWPTool, triggerSysProxy } from '@renderer/utils/ipc'
-import React, { Key, useState } from 'react'
+import { openUWPTool } from '@renderer/utils/ipc'
+import { applySystemProxy } from '@renderer/platform/system-proxy'
+import {
+  reconcileSystemProxyForm,
+  systemProxyFormValues
+} from '@renderer/platform/system-proxy-form'
+import React, { Key, useEffect, useMemo, useRef, useState } from 'react'
 import { MdDeleteForever } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
 
@@ -18,59 +23,72 @@ function FindProxyForURL(url, host) {
 `
 
 const Sysproxy: React.FC = () => {
-  const defaultBypass: string[] =
-    platform === 'linux'
-      ? ['localhost', '127.0.0.1', '192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12', '::1']
-      : platform === 'darwin'
-        ? [
-            '127.0.0.1',
-            '192.168.0.0/16',
-            '10.0.0.0/8',
-            '172.16.0.0/12',
-            'localhost',
-            '*.local',
-            '*.crashlytics.com',
-            '<local>'
-          ]
-        : [
-            'localhost',
-            '127.*',
-            '192.168.*',
-            '10.*',
-            '172.16.*',
-            '172.17.*',
-            '172.18.*',
-            '172.19.*',
-            '172.20.*',
-            '172.21.*',
-            '172.22.*',
-            '172.23.*',
-            '172.24.*',
-            '172.25.*',
-            '172.26.*',
-            '172.27.*',
-            '172.28.*',
-            '172.29.*',
-            '172.30.*',
-            '172.31.*',
-            '<local>'
-          ]
+  const defaultBypass = useMemo<string[]>(
+    () =>
+      platform === 'linux'
+        ? ['localhost', '127.0.0.1', '192.168.0.0/16', '10.0.0.0/8', '172.16.0.0/12', '::1']
+        : platform === 'darwin'
+          ? [
+              '127.0.0.1',
+              '192.168.0.0/16',
+              '10.0.0.0/8',
+              '172.16.0.0/12',
+              'localhost',
+              '*.local',
+              '*.crashlytics.com',
+              '<local>'
+            ]
+          : [
+              'localhost',
+              '127.*',
+              '192.168.*',
+              '10.*',
+              '172.16.*',
+              '172.17.*',
+              '172.18.*',
+              '172.19.*',
+              '172.20.*',
+              '172.21.*',
+              '172.22.*',
+              '172.23.*',
+              '172.24.*',
+              '172.25.*',
+              '172.26.*',
+              '172.27.*',
+              '172.28.*',
+              '172.29.*',
+              '172.30.*',
+              '172.31.*',
+              '<local>'
+            ],
+    []
+  )
 
   const { t } = useTranslation()
-  const { appConfig, patchAppConfig } = useAppConfig()
-  const { sysProxy } = appConfig || ({ sysProxy: { enable: false } } as IAppConfig)
+  const { appConfig } = useAppConfig()
+  const sysProxy = appConfig?.sysProxy
   const [changed, setChanged] = useState(false)
-  const [values, originSetValues] = useState({
-    enable: sysProxy.enable,
-    host: sysProxy.host ?? '',
-    bypass: sysProxy.bypass ?? defaultBypass,
-    mode: sysProxy.mode ?? 'manual',
-    pacScript: sysProxy.pacScript ?? defaultPacScript
-  })
+  const changedRef = useRef(false)
+  const [values, originSetValues] = useState(() =>
+    systemProxyFormValues(sysProxy, defaultBypass, defaultPacScript)
+  )
+
+  useEffect(() => {
+    originSetValues((current) =>
+      reconcileSystemProxyForm(
+        current,
+        changedRef.current,
+        sysProxy,
+        defaultBypass,
+        defaultPacScript
+      )
+    )
+  }, [defaultBypass, sysProxy])
 
   const setValues = (v: typeof values): void => {
     originSetValues(v)
     setChanged(true)
+    changedRef.current = true
   }
 
   const [openPacEditor, setOpenPacEditor] = useState(false)
@@ -92,22 +110,15 @@ const Sysproxy: React.FC = () => {
   }
 
   const onSave = async (): Promise<void> => {
-    setChanged(false)
-
-    // 保存当前的开关状态，以便在失败时恢复
-    const previousState = values.enable
-
     try {
-      await patchAppConfig({ sysProxy: values })
-      await triggerSysProxy(true)
-
-      await patchAppConfig({ sysProxy: { enable: true } })
+      await applySystemProxy({ ...values, enable: true })
+      originSetValues({ ...values, enable: true })
+      changedRef.current = false
+      setChanged(false)
     } catch (e) {
-      setValues({ ...values, enable: previousState })
+      changedRef.current = true
       setChanged(true)
       showErrorSync(e, t('common.error.sysproxySetupFailed'))
-
-      await patchAppConfig({ sysProxy: { enable: false } })
     }
   }
 

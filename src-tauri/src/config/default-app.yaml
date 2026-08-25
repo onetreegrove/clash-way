@@ -1,0 +1,76 @@
+core: mihomo
+enableSmartCore: false
+enableSmartOverride: true
+smartCoreUseLightGBM: false
+smartCoreCollectData: false
+smartCoreStrategy: sticky-sessions
+silentStart: false
+appTheme: system
+useWindowFrame: false
+proxyInTray: true
+showCurrentProxyInTray: false
+enableTrafficLogger: true
+trayProxyGroupStyle: default
+disableTrayIconColor: false
+customTrayIcon: ''
+maxLogDays: 7
+maxLogFileSize: 10
+disableAppLog: false
+proxyCols: auto
+connectionDirection: asc
+connectionOrderBy: time
+useSubStore: true
+proxyDisplayMode: simple
+proxyDisplayOrder: default
+autoCheckUpdate: true
+autoCloseConnection: true
+subscriptionTimeout: 30000
+gistAgeEncrypt: false
+gistAgeRecipient: ''
+gistAgeSecretKey: ''
+networkLatencyTargets: []
+networkInfoCardOrder:
+  - ip
+  - topology
+  - latency
+useNameserverPolicy: false
+controlDns: true
+controlSniff: true
+floatingWindowCompatMode: true
+disableHardwareAcceleration: false
+hideConnectionCardWave: false
+nameserverPolicy: {}
+siderOrder:
+  - sysproxy
+  - tun
+  - profile
+  - proxy
+  - rule
+  - resource
+  - override
+  - connection
+  - mihomo
+  - dns
+  - sniff
+  - log
+  - substore
+  - network
+lastSelectedSiderCard: proxy
+siderWidth: 250
+sysProxy:
+  enable: false
+  mode: manual
+triggerMainWindowBehavior: show
+showMixedPort: 7890
+enableMixedPort: true
+showSocksPort: 7891
+enableSocksPort: true
+showHttpPort: 7892
+enableHttpPort: true
+showRedirPort: 0
+enableRedirPort: false
+showTproxyPort: 0
+enableTproxyPort: false
+testProfileOnStart: true
+useHotReloadProfile: false
+hotReloadProfileAutoCloseConnection: false

@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { toast } from '@renderer/components/base/toast'
 import { Button, useDisclosure } from '@heroui/react'
-import { exportLocalBackup, importLocalBackup, restartCore } from '@renderer/utils/ipc'
+import { emitIpc, exportLocalBackup, importLocalBackup, restartCore } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
 import SettingItem from '../base/base-setting-item'
 import SettingCard from '../base/base-setting-card'
@@ -35,11 +35,11 @@ const LocalBackupConfig: React.FC = () => {
     try {
       const success = await importLocalBackup()
       if (success) {
-        window.electron.ipcRenderer.send('updateAppConfig')
-        window.electron.ipcRenderer.send('updateTrayMenu')
-        window.electron.ipcRenderer.send('appConfigUpdated')
-        window.electron.ipcRenderer.send('controledMihomoConfigUpdated')
-        window.electron.ipcRenderer.send('profileConfigUpdated')
+        void emitIpc('config://app-update', undefined)
+        void emitIpc('desktop://tray-refresh', undefined)
+        void emitIpc('config://app-changed', undefined)
+        void emitIpc('config://mihomo-changed', undefined)
+        void emitIpc('config://profiles-changed', undefined)
 
         try {
           await restartCore()

@@ -253,6 +253,48 @@ interface ISysProxyConfig {
   pacScript?: string
 }
 
+interface ISystemProxyState {
+  enabled: boolean
+  recovering: boolean
+  mode: SysProxyMode | null
+  services: string[]
+  pacPort: number | null
+}
+
+interface ISystemProxyEndpoint {
+  enabled: boolean
+  host: string
+  port: number
+}
+
+interface ISystemAutoProxyEndpoint {
+  enabled: boolean
+  url: string
+}
+
+interface ISystemProxyServiceSnapshot {
+  service: string
+  webProxy: ISystemProxyEndpoint
+  secureWebProxy: ISystemProxyEndpoint
+  socksProxy: ISystemProxyEndpoint
+  autoProxy: ISystemAutoProxyEndpoint
+  bypass: string[]
+}
+
+interface ISystemProxyActualSnapshot {
+  services: ISystemProxyServiceSnapshot[]
+}
+
+type SystemProxyRollbackStatus = 'notAttempted' | 'succeeded' | 'failed'
+
+interface ISystemProxyError {
+  code: string
+  message: string
+  rollbackStatus: SystemProxyRollbackStatus
+  actualSnapshot?: ISystemProxyActualSnapshot
+  uncertain: boolean
+}
+
 interface INetworkLatencyTarget {
   name: string
   url: string
@@ -477,6 +519,12 @@ interface IMihomoProfileConfig {
   'store-fake-ip'?: boolean
 }
 
+interface IMihomoResourceProviderConfig {
+  path?: string
+  url?: string
+  behavior?: string
+}
+
 interface IMihomoConfig {
   'external-controller-pipe': string
   'external-controller-unix': string
@@ -503,6 +551,8 @@ interface IMihomoConfig {
   'proxy-groups'?: []
   rules?: []
   hosts?: { [key: string]: string | string[] }
+  'proxy-providers'?: Record<string, IMihomoResourceProviderConfig>
+  'rule-providers'?: Record<string, IMihomoResourceProviderConfig>
   'geodata-mode'?: boolean
   'geo-auto-update'?: boolean
   'geo-update-interval'?: number
@@ -517,6 +567,8 @@ interface IMihomoConfig {
   sniffer: IMihomoSnifferConfig
   profile: IMihomoProfileConfig
 }
+
+type IPublicMihomoConfig = Omit<IMihomoConfig, 'secret'>
 
 interface IProfileConfig {
   current?: string

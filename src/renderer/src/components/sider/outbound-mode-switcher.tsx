@@ -2,7 +2,12 @@ import { Tabs, Tab } from '@heroui/react'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { useGroups } from '@renderer/hooks/use-groups'
-import { mihomoCloseAllConnections, patchMihomoConfig, updateTrayIcon } from '@renderer/utils/ipc'
+import {
+  emitIpc,
+  mihomoCloseAllConnections,
+  patchMihomoConfig,
+  updateTrayIcon
+} from '@renderer/utils/ipc'
 import { Key } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -21,7 +26,7 @@ const OutboundModeSwitcher: React.FC = () => {
       await mihomoCloseAllConnections()
     }
     mutateGroups()
-    window.electron.ipcRenderer.send('updateTrayMenu')
+    void emitIpc('desktop://tray-refresh', undefined)
     await updateTrayIcon()
   }
   if (!mode) return null

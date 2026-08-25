@@ -1,13 +1,13 @@
 import React, { ReactNode, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { showError } from '@renderer/utils/error-display'
-import { getAppConfig, patchAppConfig as patch } from '@renderer/utils/ipc'
+import { getAppConfig, patchAppConfig as patch } from '@renderer/platform/config'
 import { createConfigContext } from './create-config-context'
 
 const { Provider, useConfig } = createConfigContext<IAppConfig>({
   swrKey: 'getAppConfig',
   fetcher: getAppConfig,
-  ipcEvent: 'appConfigUpdated'
+  ipcEvent: 'config://app-changed'
 })
 
 interface AppConfigContextType {

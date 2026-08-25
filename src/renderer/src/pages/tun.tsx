@@ -5,49 +5,44 @@ import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import {
-  grantTunPermissions,
-  mihomoHotReloadConfig,
-  restartCore,
-  setupFirewall
-} from '@renderer/utils/ipc'
-import { platform } from '@renderer/utils/init'
-import React, { Key, useState } from 'react'
+  applyTunSettings,
+  authorizeTunSession,
+  type TunSettings,
+  type TunStack
+} from '@renderer/platform/tun'
+import React, { Key, useMemo, useState } from 'react'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { MdDeleteForever } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
 
 const Tun: React.FC = () => {
   const { t } = useTranslation()
-  const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
-  const { appConfig, patchAppConfig } = useAppConfig()
+  const { controledMihomoConfig } = useControledMihomoConfig()
+  const { appConfig, mutateAppConfig } = useAppConfig()
   const { autoSetDNS = true } = appConfig || {}
   const { tun } = controledMihomoConfig || {}
-  const [loading, setLoading] = useState(false)
-  const {
-    device = platform === 'darwin' ? 'utun1500' : 'Mihomo',
-    stack = 'mixed',
-    'auto-route': autoRoute = true,
-    'auto-redirect': autoRedirect = false,
-    'auto-detect-interface': autoDetectInterface = true,
-    'dns-hijack': dnsHijack = ['any:53'],
-    'route-exclude-address': routeExcludeAddress = [],
-    'strict-route': strictRoute = false,
-    mtu = 1500
-  } = tun || {}
+  const sourceValues = useMemo(
+    () => ({
+      device: tun?.device ?? 'utun1500',
+      stack: (tun?.stack ?? 'mixed') as TunStack,
+      autoRoute: tun?.['auto-route'] ?? true,
+      autoRedirect: tun?.['auto-redirect'] ?? false,
+      autoDetectInterface: tun?.['auto-detect-interface'] ?? true,
+      dnsHijack: tun?.['dns-hijack'] ?? ['any:53'],
+      strictRoute: tun?.['strict-route'] ?? false,
+      routeExcludeAddress: tun?.['route-exclude-address'] ?? [],
+      mtu: tun?.mtu ?? 1500
+    }),
+    [tun]
+  )
   const [changed, setChanged] = useState(false)
-  const [values, originSetValues] = useState({
-    device,
-    stack,
-    autoRoute,
-    autoRedirect,
-    autoDetectInterface,
-    dnsHijack,
-    strictRoute,
-    routeExcludeAddress,
-    mtu
-  })
+  const [saving, setSaving] = useState(false)
+  const [authPending, setAuthPending] = useState(false)
+  const [draftValues, setDraftValues] = useState<typeof sourceValues | null>(null)
+  const [dnsPending, setDnsPending] = useState(false)
+  const values = changed && draftValues ? draftValues : sourceValues
   const setValues = (v: typeof values): void => {
-    originSetValues(v)
+    setDraftValues(v)
     setChanged(true)
   }
 
@@ -67,14 +62,16 @@ const Tun: React.FC = () => {
     setValues({ ...values, routeExcludeAddress: newExcludeAddresses })
   }
 
-  const onSave = async (patch: Partial<IMihomoConfig>): Promise<void> => {
+  const onSave = async (settings: TunSettings): Promise<void> => {
+    setSaving(true)
     try {
-      await patchControledMihomoConfig(patch)
-      await mihomoHotReloadConfig()
+      await applyTunSettings(settings)
+      setChanged(false)
+      setDraftValues(null)
     } catch (e) {
       showErrorSync(e, t('common.error.configSaveFailed'))
     } finally {
-      setChanged(false)
+      setSaving(false)
     }
   }
 
@@ -88,19 +85,18 @@ const Tun: React.FC = () => {
               size="sm"
               className="app-nodrag"
               color="primary"
+              isLoading={saving}
               onPress={() =>
                 onSave({
-                  tun: {
-                    device: values.device,
-                    stack: values.stack,
-                    'auto-route': values.autoRoute,
-                    'auto-redirect': values.autoRedirect,
-                    'auto-detect-interface': values.autoDetectInterface,
-                    'dns-hijack': values.dnsHijack,
-                    'strict-route': values.strictRoute,
-                    'route-exclude-address': values.routeExcludeAddress,
-                    mtu: values.mtu
-                  }
+                  device: values.device,
+                  stack: values.stack,
+                  autoRoute: values.autoRoute,
+                  autoRedirect: values.autoRedirect,
+                  autoDetectInterface: values.autoDetectInterface,
+                  dnsHijack: values.dnsHijack,
+                  strictRoute: values.strictRoute,
+                  routeExcludeAddress: values.routeExcludeAddress,
+                  mtu: values.mtu
                 })
               }
             >
@@ -110,59 +106,44 @@ const Tun: React.FC = () => {
         }
       >
         <SettingCard className="tun-settings">
-          {platform === 'win32' && (
-            <SettingItem title={t('tun.firewall.title')} divider>
-              <Button
-                size="sm"
-                color="primary"
-                isLoading={loading}
-                onPress={async () => {
-                  setLoading(true)
-                  try {
-                    await setupFirewall()
-                    new Notification(t('tun.notifications.firewallResetSuccess'))
-                    await restartCore()
-                  } catch (e) {
-                    showErrorSync(e, t('common.error.firewallSetupFailed'))
-                  } finally {
-                    setLoading(false)
-                  }
-                }}
-              >
-                {t('tun.firewall.reset')}
-              </Button>
-            </SettingItem>
-          )}
-          {platform !== 'win32' && (
-            <SettingItem title={t('tun.core.title')} divider>
-              <Button
-                size="sm"
-                color="primary"
-                onPress={async () => {
-                  try {
-                    await grantTunPermissions()
-                    new Notification(t('tun.notifications.coreAuthSuccess'))
-                    await restartCore()
-                  } catch (e) {
-                    showErrorSync(e, t('common.error.coreAuthFailed'))
-                  }
-                }}
-              >
-                {t('tun.core.auth')}
-              </Button>
-            </SettingItem>
-          )}
-          {platform === 'darwin' && (
-            <SettingItem title={t('tun.dns.autoSet')} divider>
-              <Switch
-                size="sm"
-                isSelected={autoSetDNS}
-                onValueChange={async (v) => {
-                  await patchAppConfig({ autoSetDNS: v })
-                }}
-              />
-            </SettingItem>
-          )}
+          <SettingItem title={t('tun.core.title')} divider>
+            <Button
+              size="sm"
+              color="primary"
+              isLoading={authPending}
+              onPress={async () => {
+                setAuthPending(true)
+                try {
+                  await authorizeTunSession()
+                  new Notification(t('tun.notifications.coreAuthSuccess'))
+                } catch (e) {
+                  showErrorSync(e, t('common.error.coreAuthFailed'))
+                } finally {
+                  setAuthPending(false)
+                }
+              }}
+            >
+              {t('tun.core.auth')}
+            </Button>
+          </SettingItem>
+          <SettingItem title={t('tun.dns.autoSet')} divider>
+            <Switch
+              size="sm"
+              isSelected={autoSetDNS}
+              isDisabled={dnsPending}
+              onValueChange={async (v) => {
+                setDnsPending(true)
+                try {
+                  await applyTunSettings({ autoSetDNS: v })
+                  await mutateAppConfig()
+                } catch (e) {
+                  showErrorSync(e, t('common.error.configSaveFailed'))
+                } finally {
+                  setDnsPending(false)
+                }
+              }}
+            />
+          </SettingItem>
 
           <SettingItem title={t('tun.stack.title')} divider>
             <Tabs
@@ -181,7 +162,7 @@ const Tun: React.FC = () => {
               size="sm"
               className="w-25"
               value={values.device}
-              placeholder={platform === 'darwin' ? 'utun1500' : 'Mihomo'}
+              placeholder="utun1500"
               onValueChange={(v) => {
                 setValues({ ...values, device: v })
               }}
@@ -206,17 +187,6 @@ const Tun: React.FC = () => {
               }}
             />
           </SettingItem>
-          {platform === 'linux' && (
-            <SettingItem title={t('tun.autoRedirect')} divider>
-              <Switch
-                size="sm"
-                isSelected={values.autoRedirect}
-                onValueChange={(v) => {
-                  setValues({ ...values, autoRedirect: v })
-                }}
-              />
-            </SettingItem>
-          )}
           <SettingItem title={t('tun.autoDetectInterface')} divider>
             <Switch
               size="sm"

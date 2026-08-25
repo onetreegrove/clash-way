@@ -13,6 +13,9 @@ import { MdTag } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from 'next-themes'
 import { calcTraffic } from '@renderer/utils/calc'
+import { listenMihomoConnections } from '@renderer/platform/mihomo'
+import { shouldApplyPausableMihomoPayload } from '@renderer/platform/mihomo-stream'
+import { manageListenerRegistration } from '@renderer/platform/tauri'
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -255,21 +258,24 @@ const NetworkTopologyCard: React.FC = () => {
 
   const [connections, setConnections] = useState<IMihomoConnectionDetail[]>([])
   const [isPaused, setIsPaused] = useState(false)
+  const isPausedRef = useRef(isPaused)
+  isPausedRef.current = isPaused
   const frozenRef = useRef<IMihomoConnectionDetail[] | null>(null)
   const [collapsedNodes, setCollapsedNodes] = useState<Set<string>>(new Set())
 
   // IPC listener
   useEffect(() => {
-    if (isPaused) return
-    const handler = (_e: unknown, ...args: unknown[]): void => {
-      const info = args[0] as IMihomoConnectionsInfo
+    const handler = (info: IMihomoConnectionsInfo | null): void => {
+      if (!shouldApplyPausableMihomoPayload(info, isPausedRef.current)) return
+      if (info === null) {
+        frozenRef.current = null
+        setConnections([])
+        return
+      }
       setConnections(info.connections ?? [])
     }
-    window.electron.ipcRenderer.on('mihomoConnections', handler)
-    return () => {
-      window.electron.ipcRenderer.removeAllListeners('mihomoConnections')
-    }
-  }, [isPaused])
+    return manageListenerRegistration(listenMihomoConnections(handler), 'mihomo://connections')
+  }, [])
 
   const currentConnections = isPaused && frozenRef.current ? frozenRef.current : connections
 

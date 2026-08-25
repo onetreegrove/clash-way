@@ -10,8 +10,9 @@ import {
 import { toast } from '@renderer/components/base/toast'
 import ReactMarkdown from 'react-markdown'
 import React, { useState, useEffect } from 'react'
-import { downloadAndInstallUpdate } from '@renderer/utils/ipc'
+import { downloadAndInstallUpdate, listenIpc } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
+import { manageListenerRegistration } from '@renderer/platform/tauri'
 
 interface Props {
   version: string
@@ -29,13 +30,16 @@ const UpdaterModal: React.FC<Props> = (props) => {
   const { t } = useTranslation()
 
   useEffect(() => {
-    const handler = (_e: Electron.IpcRendererEvent, ...args: unknown[]): void => {
-      setProgress(args[0] as { status: 'downloading' | 'verifying'; percent?: number })
+    const handler = (value: { status: 'downloading' | 'verifying'; percent?: number }): void => {
+      setProgress(value)
     }
-    window.electron.ipcRenderer.on('updateDownloadProgress', handler)
-    return () => {
-      window.electron.ipcRenderer.removeListener('updateDownloadProgress', handler)
-    }
+    return manageListenerRegistration(
+      listenIpc<{ status: 'downloading' | 'verifying'; percent?: number }>(
+        'updater://download-progress',
+        handler
+      ),
+      'updater://download-progress'
+    )
   }, [])
 
   return (

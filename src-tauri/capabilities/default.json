@@ -6,16 +6,5 @@
     "main",
     "widget"
   ],
-  "permissions": [
-    "core:default",
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        {
-          "name": "bin/mihomo",
-          "sidecar": true
-        }
-      ]
-    }
-  ]
+  "permissions": ["core:default"]
 }
