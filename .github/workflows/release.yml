@@ -33,7 +33,7 @@ jobs:
       matrix:
         include:
           - arch: arm64
-            runner: macos-latest
+            runner: macos-15
             target: aarch64-apple-darwin
             sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-arm64-v1.18.9.gz
             sidecar_sha256: 909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907
@@ -125,10 +125,6 @@ jobs:
           APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: bash scripts/sign-macos.sh package
 
-      - name: Verify update signature with an ephemeral key
-        if: env.DISTRIBUTE != 'true'
-        run: bash scripts/sign-update.sh
-
       - name: Sign and verify release update archive
         if: env.DISTRIBUTE == 'true'
         env:
@@ -174,6 +170,9 @@ jobs:
           result="$(printf '%s' '["function main(p) { p.rules.unshift(1); return p }",{"rules":[2]}]' | "${binaries}/app" --evaluate-profile)"
           test "$result" = '{"rules":[1,2]}'
           echo "Packaged JavaScript override worker passed"
+          if [[ "$DISTRIBUTE" != true ]]; then
+            bash scripts/sign-update.sh "$tmp"
+          fi
           HOME="$(mktemp -d)" "${binaries}/mihomo" -t -f "$PWD/src-tauri/src/config/default-mihomo.yaml"
 
       - name: Upload DMG artifact

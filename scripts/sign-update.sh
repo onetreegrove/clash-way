@@ -7,7 +7,7 @@ version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
 out="$build/bundle/updates"
 mkdir -p "$out"
 archive="$out/clash-way-$version-${TARGET%%-*}.app.tar.gz"
-COPYFILE_DISABLE=1 tar -czf "$archive" -C "$build/bundle/macos" 'Clash Way.app'
+COPYFILE_DISABLE=1 tar -czf "$archive" -C "${1:-$build/bundle/macos}" 'Clash Way.app'
 if [[ "$DISTRIBUTE" == true ]]; then
   test -n "$TAURI_SIGNING_PRIVATE_KEY" && test -n "$CLASH_WAY_UPDATER_PUBKEY" || exit 1
   printf '%s' "$CLASH_WAY_UPDATER_PUBKEY" | base64 -D > "$scratch/public"
