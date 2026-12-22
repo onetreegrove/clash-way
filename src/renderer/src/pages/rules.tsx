@@ -13,6 +13,12 @@ const Rules: React.FC = () => {
   const { rules } = useRules()
   const [filter, setFilter] = useState(() => localStorage.getItem(RULES_FILTER_KEY) || '')
   const { t } = useTranslation()
+  const [now, setNow] = useState(Date.now)
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     localStorage.setItem(RULES_FILTER_KEY, filter)
@@ -49,6 +55,7 @@ const Rules: React.FC = () => {
           data={filteredRules}
           itemContent={(i, rule) => (
             <RuleItem
+              now={now}
               index={rule.index ?? i}
               type={rule.type}
               payload={rule.payload}

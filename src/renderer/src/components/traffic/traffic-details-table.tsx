@@ -55,7 +55,7 @@ const TrafficDetailsTable: React.FC<Props> = ({
     }
   }
 
-  const SortIcon: React.FC<{ field: SortField }> = ({ field }) => (
+  const renderSortIcon = (field: SortField): React.ReactElement => (
     <span className={`ml-0.5 text-[10px] ${sortField === field ? 'text-primary' : 'opacity-30'}`}>
       {sortField === field ? (sortAsc ? '▲' : '▼') : '⇅'}
     </span>
@@ -96,28 +96,28 @@ const TrafficDetailsTable: React.FC<Props> = ({
                 onClick={() => handleSort('label')}
               >
                 {subColLabel}
-                <SortIcon field="label" />
+                {renderSortIcon('label')}
               </th>
               <th
                 className="hidden cursor-pointer px-4 py-2 text-left font-semibold text-foreground/60 uppercase tracking-wide hover:text-foreground lg:table-cell"
                 onClick={() => handleSort('upload')}
               >
                 {t('traffic.upload')}
-                <SortIcon field="upload" />
+                {renderSortIcon('upload')}
               </th>
               <th
                 className="hidden cursor-pointer px-4 py-2 text-left font-semibold text-foreground/60 uppercase tracking-wide hover:text-foreground lg:table-cell"
                 onClick={() => handleSort('download')}
               >
                 {t('traffic.download')}
-                <SortIcon field="download" />
+                {renderSortIcon('download')}
               </th>
               <th
                 className="cursor-pointer px-4 py-2 text-right font-semibold text-foreground/60 uppercase tracking-wide hover:text-foreground lg:text-left"
                 onClick={() => handleSort('total')}
               >
                 {t('traffic.total')}
-                <SortIcon field="total" />
+                {renderSortIcon('total')}
               </th>
             </tr>
           </thead>

@@ -233,14 +233,13 @@ pub(crate) async fn run(args: LeaseArgs) -> Result<(), LeaseRunError> {
 
     let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
-    loop {
-        tokio::select! {
+    tokio::select! {
             message = protocol::read(&mut stream) => match message {
                 Ok(Message::Exited { start_request_id: id, cause_request_id, code, signal, .. }) if id == start_request_id => {
-                    return classify_exit(code, signal, cause_request_id, None);
+                    classify_exit(code, signal, cause_request_id, None)
                 }
                 Ok(Message::Error { request_id, code, message, .. }) => {
-                    return Err(classified_error_for_request(
+                    Err(classified_error_for_request(
                         request_id,
                         start_request_id,
                         code,
@@ -248,16 +247,15 @@ pub(crate) async fn run(args: LeaseArgs) -> Result<(), LeaseRunError> {
                         true,
                     ))
                 },
-                Ok(_) => return Err("TUN lease received an unexpected supervisor message".into()),
-                Err(_) => return Err("TUN supervisor disconnected before root Mihomo was reaped".into()),
+                Ok(_) => Err("TUN lease received an unexpected supervisor message".into()),
+                Err(_) => Err("TUN supervisor disconnected before root Mihomo was reaped".into()),
             },
             _ = terminate.recv() => {
-                return request_stop_and_wait(&mut stream, start_request_id).await;
+                request_stop_and_wait(&mut stream, start_request_id).await
             }
             _ = interrupt.recv() => {
-                return request_stop_and_wait(&mut stream, start_request_id).await;
+                request_stop_and_wait(&mut stream, start_request_id).await
             }
-        }
     }
 }
 

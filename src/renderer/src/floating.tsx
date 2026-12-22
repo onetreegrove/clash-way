@@ -1,4 +1,5 @@
 import React from 'react'
+import './i18n'
 import ReactDOM from 'react-dom/client'
 import { HeroUIProvider } from '@heroui/react'
 import '@renderer/assets/floating.css'

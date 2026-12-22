@@ -14,10 +14,8 @@ vi.mock('@renderer/platform/mihomo', () => ({
 
 import { mihomoGroups, mihomoRules } from '@renderer/platform/mihomo'
 import { listenIpc } from '@renderer/utils/ipc'
-import { GroupsProvider } from './use-groups'
-import { RulesProvider } from './use-rules'
-import { useGroups } from './use-groups'
-import { useRules } from './use-rules'
+import { GroupsProvider, useGroups } from './use-groups'
+import { RulesProvider, useRules } from './use-rules'
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve!: (value: T) => void
@@ -56,7 +54,9 @@ describe('Mihomo controller listeners', () => {
         </GroupsProvider>
       )
 
-      await waitFor(() => expect(listenIpc).toHaveBeenCalledWith('mihomo://groups-changed', expect.any(Function)))
+      await waitFor(() =>
+        expect(listenIpc).toHaveBeenCalledWith('mihomo://groups-changed', expect.any(Function))
+      )
       await Promise.resolve()
 
       expect(unhandledRejection).not.toHaveBeenCalled()
@@ -78,7 +78,9 @@ describe('Mihomo controller listeners', () => {
         </RulesProvider>
       )
 
-      await waitFor(() => expect(listenIpc).toHaveBeenCalledWith('mihomo://rules-changed', expect.any(Function)))
+      await waitFor(() =>
+        expect(listenIpc).toHaveBeenCalledWith('mihomo://rules-changed', expect.any(Function))
+      )
       await Promise.resolve()
 
       expect(unhandledRejection).not.toHaveBeenCalled()
@@ -145,9 +147,7 @@ describe('Mihomo controller listeners', () => {
 
   it('clears stale groups without refetching when the core becomes unavailable', async () => {
     let handler: ((payload: boolean | null) => void) | undefined
-    vi.mocked(mihomoGroups).mockResolvedValueOnce([
-      { name: 'Group A' } as IMihomoMixedGroup
-    ])
+    vi.mocked(mihomoGroups).mockResolvedValueOnce([{ name: 'Group A' } as IMihomoMixedGroup])
     vi.mocked(listenIpc).mockImplementation((_event, listener) => {
       handler = listener as (payload: boolean | null) => void
       return Promise.resolve(() => undefined)

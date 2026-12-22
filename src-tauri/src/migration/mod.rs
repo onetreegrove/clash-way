@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, State};
 
-const LEGACY_APP_NAMES: [&str; 2] = ["Clash Party", "Mihomo Party"];
+const LEGACY_APP_NAMES: [&str; 4] = ["Clash Party", "Mihomo Party", "mihomo-party", "clash-party"];
 const FILE_MAPPINGS: [(&str, &str); 4] = [
     ("config.yaml", "config/app.yaml"),
     ("mihomo.yaml", "config/mihomo.yaml"),
@@ -44,6 +44,7 @@ pub enum MigrationDecision {
     #[default]
     Pending,
     NoSource,
+    Skipped,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -170,6 +171,47 @@ impl LegacyMigration {
         discover_legacy_data_at(&self.home)
     }
 
+    // Older builds did not look for Electron's hyphenated directory names.
+    fn reconsider_missing_source(&self) -> Result<(), String> {
+        let mut state = self.read_state()?;
+        if state.status == MigrationStatus::NotStarted
+            && state.decision == MigrationDecision::NoSource
+            && !self.discover()?.is_empty()
+        {
+            state.decision = MigrationDecision::Pending;
+            self.write_state(&state)?;
+        }
+        Ok(())
+    }
+
+    // Only on explicit import, move unchanged generated defaults out of the way.
+    // Preserve edited configs, nonempty indexes and the original legacy tree.
+    fn preserve_defaults(&self, source: &Path, attempt: &str) -> Result<(), String> {
+        use crate::config::ConfigKind;
+        for ((legacy, relative), kind) in FILE_MAPPINGS.into_iter().zip([
+            ConfigKind::App,
+            ConfigKind::Mihomo,
+            ConfigKind::ProfileIndex,
+            ConfigKind::OverrideIndex,
+        ]) {
+            let path = self.target_root.join(relative);
+            if !fs::symlink_metadata(source.join(legacy)).is_ok_and(|m| m.is_file())
+                || self.target_path_is_new_and_safe(Path::new(relative))?
+                || !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+                || fs::read(&path).map_err(|e| read_error(&path, e))?
+                    != kind.default_yaml().as_bytes()
+            {
+                continue;
+            }
+            let dir = self
+                .migration_directory()
+                .join(format!("defaults-{attempt}"));
+            fs::create_dir_all(&dir).map_err(|e| read_error(&dir, e))?;
+            fs::rename(&path, dir.join(legacy)).map_err(|e| read_error(&path, e))?;
+        }
+        Ok(())
+    }
+
     pub fn get_state(&self) -> Result<MigrationState, String> {
         let mut state = self.read_state().map_err(state_persistence_command_error)?;
         if state.status == MigrationStatus::Running {
@@ -277,10 +319,24 @@ impl LegacyMigration {
         }
     }
 
+    fn skip(&self) -> Result<MigrationState, String> {
+        let mut current = self.get_state()?;
+        if current.status != MigrationStatus::NotStarted {
+            return Err(
+                "a started migration must be recovered before choosing a fresh configuration"
+                    .into(),
+            );
+        }
+        current.decision = MigrationDecision::Skipped;
+        self.write_state(&current)?;
+        Ok(current)
+    }
+
     fn allow_missing_config_initialization(&self) -> Result<(), String> {
         let state = self.get_state()?;
         if state.status == MigrationStatus::Completed
             || state.decision == MigrationDecision::NoSource
+            || state.decision == MigrationDecision::Skipped
         {
             return Ok(());
         }
@@ -333,6 +389,10 @@ impl LegacyMigration {
             )
         })?;
 
+        self.preserve_defaults(
+            source,
+            state.attempt_id.as_deref().ok_or("missing attempt id")?,
+        )?;
         for (source_name, target_name) in FILE_MAPPINGS {
             self.stage_file_if_present(
                 &source.join(source_name),
@@ -544,6 +604,8 @@ impl LegacyMigration {
         #[cfg(test)]
         self.materialize_external_target_for_test()?;
 
+        // The index is consumed by the test-only activation failure injector.
+        #[allow(clippy::unused_enumerate_index)]
         for (_index, entry) in journal.entries.iter().enumerate() {
             let relative = Path::new(&entry.path);
             let staged = staging.join(relative);
@@ -930,6 +992,7 @@ impl LegacyMigrationState {
     pub fn new(target_root: PathBuf, home: PathBuf) -> Result<Self, String> {
         let migration = Arc::new(LegacyMigration::new(target_root, home));
         migration.recover_activation()?;
+        migration.reconsider_missing_source()?;
         Ok(Self {
             migration,
             command_lock: Arc::new(Mutex::new(())),
@@ -965,6 +1028,21 @@ pub fn get_legacy_migration_state(
     app.emit("migration://state-changed", migration_state.clone())
         .map_err(|error| format!("failed to emit migration state change: {error}"))?;
     Ok(migration_state)
+}
+
+#[tauri::command]
+pub fn skip_legacy_migration(
+    app: AppHandle,
+    state: State<'_, LegacyMigrationState>,
+) -> Result<MigrationState, String> {
+    let _lock = state
+        .command_lock
+        .lock()
+        .map_err(|_| "legacy migration lock was poisoned")?;
+    let current = state.migration.skip()?;
+    app.emit("migration://state-changed", &current)
+        .map_err(|e| e.to_string())?;
+    Ok(current)
 }
 
 #[tauri::command]
@@ -1394,6 +1472,44 @@ mod tests {
     }
 
     #[test]
+    fn reoffers_missed_electron_source_and_preserves_user_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let target = dir.path().join("target");
+        let first = LegacyMigrationState::new(target.clone(), home.clone()).unwrap();
+        let config = ConfigStore::new_with_migration_gate(target.clone(), first.config_gate());
+        config.get(ConfigKind::ProfileIndex).unwrap();
+        config.get(ConfigKind::App).unwrap();
+        fs::write(target.join("config/app.yaml"), "custom: true").unwrap();
+        let source = legacy_root(&home, "mihomo-party");
+        fs::create_dir_all(source.join("profiles")).unwrap();
+        fs::write(source.join("profiles/a.yaml"), "proxies: []").unwrap();
+        fs::write(
+            source.join("profile.yaml"),
+            "current: a\nitems: [{id: a, type: local}]",
+        )
+        .unwrap();
+        fs::write(source.join("config.yaml"), "custom: false").unwrap();
+        let second = LegacyMigrationState::new(target.clone(), home).unwrap();
+        assert_eq!(
+            second.migration.get_state().unwrap().decision,
+            MigrationDecision::Pending
+        );
+        assert_eq!(
+            second.migration.run(&source).unwrap().status,
+            MigrationStatus::Completed
+        );
+        assert_eq!(
+            config.get(ConfigKind::ProfileIndex).unwrap()["current"],
+            "a"
+        );
+        assert_eq!(
+            fs::read_to_string(target.join("config/app.yaml")).unwrap(),
+            "custom: true"
+        );
+    }
+
+    #[test]
     fn successful_migration_preserves_source_bytes_and_uses_the_compatibility_layout() {
         let directory = tempfile::tempdir().unwrap();
         let home = directory.path().join("home");
@@ -1484,6 +1600,37 @@ mod tests {
             .unwrap_err()
             .contains("migration_required"));
         assert!(!target.join("config/app.yaml").exists());
+        assert!(migration.migration.skip().is_err());
+        assert_eq!(
+            migration.migration.get_state().unwrap().status,
+            MigrationStatus::Failed
+        );
+    }
+
+    #[test]
+    fn explicit_skip_persists_and_allows_defaults_without_changing_legacy_data() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target");
+        let home = directory.path().join("home");
+        let source = legacy_root(&home, "Clash Party");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("mihomo.yaml"), "mode: direct\n").unwrap();
+        let migration = LegacyMigrationState::new(target.clone(), home.clone()).unwrap();
+        assert_eq!(
+            migration.migration.skip().unwrap().decision,
+            MigrationDecision::Skipped
+        );
+        let reopened = LegacyMigrationState::new(target.clone(), home).unwrap();
+        assert_eq!(
+            reopened.migration.get_state().unwrap().decision,
+            MigrationDecision::Skipped
+        );
+        let config = ConfigStore::new_with_migration_gate(target, reopened.config_gate());
+        assert!(config.get(ConfigKind::Mihomo).is_ok());
+        assert_eq!(
+            fs::read_to_string(source.join("mihomo.yaml")).unwrap(),
+            "mode: direct\n"
+        );
     }
 
     #[test]

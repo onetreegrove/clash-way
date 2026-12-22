@@ -8,7 +8,7 @@ import {
   ModalFooter,
   ModalHeader
 } from '@heroui/react'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
@@ -42,7 +42,7 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
 
-const TrayIconCropModal: React.FC<Props> = (props) => {
+const TrayIconCropContent: React.FC<Props> = (props) => {
   const { t } = useTranslation()
   const { imageDataURL, onCancel, onConfirm } = props
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -50,12 +50,6 @@ const TrayIconCropModal: React.FC<Props> = (props) => {
   const [imageSize, setImageSize] = useState<ImageSize>()
   const [crop, setCrop] = useState<Crop>()
   const [drag, setDrag] = useState<DragState>()
-
-  useEffect(() => {
-    setImageSize(undefined)
-    setCrop(undefined)
-    setDrag(undefined)
-  }, [imageDataURL])
 
   const getRenderedImageRect = (): DOMRect | undefined => imageRef.current?.getBoundingClientRect()
 
@@ -154,9 +148,8 @@ const TrayIconCropModal: React.FC<Props> = (props) => {
     onConfirm(canvas.toDataURL('image/png'))
   }
 
-  const imageRect = getRenderedImageRect()
   const cropStyle =
-    imageSize && crop && imageRect
+    imageSize && crop
       ? {
           left: `${(crop.x / imageSize.width) * 100}%`,
           top: `${(crop.y / imageSize.height) * 100}%`,
@@ -235,4 +228,6 @@ const TrayIconCropModal: React.FC<Props> = (props) => {
   )
 }
 
-export default TrayIconCropModal
+export default function TrayIconCropModal(props: Props): React.JSX.Element {
+  return <TrayIconCropContent key={props.imageDataURL} {...props} />
+}

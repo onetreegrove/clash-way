@@ -11,7 +11,9 @@ import {
   Progress
 } from '@heroui/react'
 import { calcPercent, calcTraffic } from '@renderer/utils/calc'
-import { IoMdMore } from 'react-icons/io'
+import { refreshProfileItem } from '@renderer/platform/profiles'
+import { toast } from '@renderer/components/base/toast'
+import { IoMdMore, IoMdRefresh } from 'react-icons/io'
 import dayjs from '@renderer/utils/dayjs'
 import React, { Key, useMemo, useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
@@ -44,19 +46,14 @@ interface MenuItem {
 }
 const ProfileItem: React.FC<Props> = (props) => {
   const { t } = useTranslation()
-  const {
-    info,
-    removeProfileItem,
-    mutateProfileConfig,
-    updateProfileItem,
-    onPress,
-    isCurrent
-  } = props
+  const { info, removeProfileItem, mutateProfileConfig, updateProfileItem, onPress, isCurrent } =
+    props
   const extra = info?.extra
   const usage = (extra?.upload ?? 0) + (extra?.download ?? 0)
   const total = extra?.total ?? 0
   const { appConfig, patchAppConfig } = useAppConfig()
   const { profileDisplayDate = 'expire' } = appConfig || {}
+  const [refreshing, setRefreshing] = useState(false)
   const [openInfoEditor, setOpenInfoEditor] = useState(false)
   const [openFileEditor, setOpenFileEditor] = useState(false)
   const [openRulesEditor, setOpenRulesEditor] = useState(false)
@@ -141,7 +138,7 @@ const ProfileItem: React.FC<Props> = (props) => {
         className: ''
       } as MenuItem)
     }
-    return list
+    return list.filter((item) => !['edit-rules', 'edit-tunnels', 'open-file'].includes(item.key))
   }, [info, t])
 
   const onMenuAction = async (key: Key): Promise<void> => {
@@ -292,6 +289,29 @@ const ProfileItem: React.FC<Props> = (props) => {
                 {info?.name}
               </h3>
               <div className="flex">
+                {info.type === 'remote' && !info.substore && (
+                  <Button
+                    size="sm"
+                    variant="light"
+                    isIconOnly
+                    isLoading={refreshing}
+                    aria-label={t('common.refresh')}
+                    title={t('common.refresh')}
+                    onPress={async () => {
+                      setRefreshing(true)
+                      try {
+                        await refreshProfileItem(info.id)
+                        mutateProfileConfig()
+                      } catch (error) {
+                        toast.error(String(error))
+                      } finally {
+                        setRefreshing(false)
+                      }
+                    }}
+                  >
+                    <IoMdRefresh />
+                  </Button>
+                )}
                 <Dropdown isOpen={dropdownOpen} onOpenChange={setDropdownOpen}>
                   <DropdownTrigger>
                     <Button isIconOnly size="sm" variant="light" color="default">

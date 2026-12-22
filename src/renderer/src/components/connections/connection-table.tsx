@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useMemo, useRef, useState } from 'react'
 import { Button, Chip } from '@heroui/react'
 import { calcTraffic } from '@renderer/utils/calc'
 import dayjs from '@renderer/utils/dayjs'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { CgClose, CgTrash } from 'react-icons/cg'
+import { useDraftState } from '@renderer/hooks/use-draft-state'
 
 type SortDirection = 'asc' | 'desc'
 
@@ -234,13 +235,7 @@ const ConnectionTable: React.FC<Props> = ({
   const { t } = useTranslation()
   const tableRef = useRef<HTMLDivElement>(null)
   const [resizingColumn, setResizingColumn] = useState<string | null>(null)
-  const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() =>
-    createColumnWidths(savedColumnWidths)
-  )
-
-  useEffect(() => {
-    setColumnWidths(createColumnWidths(savedColumnWidths))
-  }, [savedColumnWidths])
+  const [columnWidths, setColumnWidths] = useDraftState(savedColumnWidths, createColumnWidths)
 
   const columns = useMemo(
     () =>
@@ -285,7 +280,7 @@ const ConnectionTable: React.FC<Props> = ({
       document.addEventListener('mousemove', handleMouseMove)
       document.addEventListener('mouseup', handleMouseUp)
     },
-    [columnWidths, onColumnWidthChange]
+    [columnWidths, onColumnWidthChange, setColumnWidths]
   )
 
   const handleSort = useCallback(

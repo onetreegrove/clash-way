@@ -1,10 +1,12 @@
 import { Card, CardBody, Chip, Switch } from '@heroui/react'
-import React, { useState, useEffect } from 'react'
+import React from 'react'
+import { useDraftState } from '@renderer/hooks/use-draft-state'
 import { mihomoRulesDisable } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
 
 interface RuleItemProps extends IMihomoRulesDetail {
   index: number
+  now: number
 }
 
 const RuleItem: React.FC<RuleItemProps> = (props) => {
@@ -12,11 +14,7 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
   const { type, payload, proxy, index: listIndex, extra } = props
   const ruleIndex = props.index ?? listIndex
 
-  const [isEnabled, setIsEnabled] = useState(!extra?.disabled)
-
-  useEffect(() => {
-    setIsEnabled(!extra?.disabled)
-  }, [extra?.disabled])
+  const [isEnabled, setIsEnabled] = useDraftState(extra?.disabled, (disabled) => !disabled)
 
   const handleToggle = async (v: boolean): Promise<void> => {
     setIsEnabled(v)
@@ -31,8 +29,7 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
   const formatRelativeTime = (timestamp: string): string => {
     const time = new Date(timestamp).getTime()
     if (time === 0) return t('rules.hitAt.never')
-    const now = Date.now()
-    const diff = Math.floor((now - time) / 1000)
+    const diff = Math.floor((props.now - time) / 1000)
     if (diff < 60) return t('rules.hitAt.seconds')
     if (diff < 3600) return t('rules.hitAt.minutes', { count: Math.floor(diff / 60) })
     if (diff < 86400) return t('rules.hitAt.hours', { count: Math.floor(diff / 3600) })

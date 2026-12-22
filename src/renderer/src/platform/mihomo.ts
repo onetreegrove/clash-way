@@ -60,12 +60,26 @@ export function mihomoRulesDisable(rules: Record<string, boolean>): Promise<void
   return invokeCommand<void>('mihomo_rules_disable', { rules })
 }
 
-export function mihomoProxyDelay(proxy: string, url?: string, timeout?: number): Promise<IMihomoDelay> {
-  return invokeCommand<IMihomoDelay>('mihomo_proxy_delay', delayArguments('proxy', proxy, url, timeout))
+export function mihomoProxyDelay(
+  proxy: string,
+  url?: string,
+  timeout?: number
+): Promise<IMihomoDelay> {
+  return invokeCommand<IMihomoDelay>(
+    'mihomo_proxy_delay',
+    delayArguments('proxy', proxy, url, timeout)
+  )
 }
 
-export function mihomoGroupDelay(group: string, url?: string, timeout?: number): Promise<IMihomoGroupDelay> {
-  return invokeCommand<IMihomoGroupDelay>('mihomo_group_delay', delayArguments('group', group, url, timeout))
+export function mihomoGroupDelay(
+  group: string,
+  url?: string,
+  timeout?: number
+): Promise<IMihomoGroupDelay> {
+  return invokeCommand<IMihomoGroupDelay>(
+    'mihomo_group_delay',
+    delayArguments('group', group, url, timeout)
+  )
 }
 
 function delayArguments(

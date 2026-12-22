@@ -129,25 +129,26 @@ fn resolve_fixed_paths(
 }
 
 fn packaged_mihomo_candidate(resource_dir: &Path) -> Result<PathBuf, String> {
-    #[cfg(target_arch = "aarch64")]
-    let target = "aarch64-apple-darwin";
-    #[cfg(target_arch = "x86_64")]
-    let target = "x86_64-apple-darwin";
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-    return Err("TUN supports only Apple Silicon and Intel macOS".into());
+    // Tauri removes the target triple from externalBin in both layouts.
+    let directory = if resource_dir.ends_with("Resources") {
+        resource_dir.with_file_name("MacOS")
+    } else {
+        resource_dir.to_path_buf()
+    };
+    let path = directory.join("mihomo");
+    if !path.is_file() {
+        return Err(format!("missing packaged Mihomo: {}", path.display()));
+    }
+    Ok(path)
+}
 
-    let name = format!("mihomo-{target}");
-    let candidates = [
-        resource_dir
-            .parent()
-            .map(|contents| contents.join("MacOS").join(&name)),
-        Some(resource_dir.join("bin").join(&name)),
-    ];
-    candidates
-        .into_iter()
-        .flatten()
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| format!("packaged Mihomo executable for {target} was not found"))
+pub(crate) fn verified_sidecar(resource_dir: &Path) -> Result<PathBuf, String> {
+    let candidate = packaged_mihomo_candidate(resource_dir)?;
+    let path = validate_executable(&candidate, "packaged Mihomo")?;
+    if sha256_file(&path)? != EXPECTED_MIHOMO_SHA256 {
+        return Err("packaged Mihomo SHA-256 mismatch for this architecture".into());
+    }
+    Ok(path)
 }
 
 fn validate_executable(path: &Path, label: &str) -> Result<PathBuf, String> {
@@ -436,16 +437,12 @@ mod tests {
         let macos = root.path().join("MacOS");
         fs::create_dir_all(&resources).unwrap();
         fs::create_dir_all(&macos).unwrap();
-        let expected = macos.join(format!(
-            "mihomo-{}-apple-darwin",
-            if cfg!(target_arch = "aarch64") {
-                "aarch64"
-            } else {
-                "x86_64"
-            }
-        ));
+        let expected = macos.join("mihomo");
+        assert!(packaged_mihomo_candidate(&resources).is_err());
+        assert_eq!(packaged_mihomo_candidate(&macos).ok(), None);
         executable(&expected);
         assert_eq!(packaged_mihomo_candidate(&resources).unwrap(), expected);
+        assert_eq!(packaged_mihomo_candidate(&macos).unwrap(), expected);
     }
 
     struct FakeSignatureVerifier {

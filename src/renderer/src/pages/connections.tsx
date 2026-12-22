@@ -9,6 +9,7 @@ import { listenMihomoConnections } from '@renderer/platform/mihomo'
 import { shouldApplyPausableMihomoPayload } from '@renderer/platform/mihomo-stream'
 import { manageListenerRegistration } from '@renderer/platform/tauri'
 import { Key, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useDraftState } from '@renderer/hooks/use-draft-state'
 import {
   Badge,
   Button,
@@ -42,6 +43,7 @@ import { useTranslation } from 'react-i18next'
 import { IoMdPause, IoMdPlay } from 'react-icons/io'
 import { saveIconToCache, getIconFromCache } from '@renderer/utils/icon-cache'
 import { cropAndPadTransparent } from '@renderer/utils/image'
+import { nativeProcessMetadataAvailable } from '@renderer/platform/features'
 import { platform } from '@renderer/utils/init'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 
@@ -64,9 +66,11 @@ const Connections: React.FC = () => {
     connectionTableColumnWidths,
     connectionTableSortColumn,
     connectionTableSortDirection,
-    displayIcon = true,
-    displayAppName = true
+    displayIcon: requestedDisplayIcon = true,
+    displayAppName: requestedDisplayAppName = true
   } = appConfigValues
+  const displayIcon = nativeProcessMetadataAvailable && requestedDisplayIcon
+  const displayAppName = nativeProcessMetadataAvailable && requestedDisplayAppName
   const [connectionsInfo, setConnectionsInfo] = useState<IMihomoConnectionsInfo>()
   const [allConnections, setAllConnections] = useState<IMihomoConnectionDetail[]>(cachedConnections)
   const [activeConnections, setActiveConnections] = useState<IMihomoConnectionDetail[]>([])
@@ -75,8 +79,11 @@ const Connections: React.FC = () => {
   const [selected, setSelected] = useState<IMihomoConnectionDetail>()
   const [tab, setTab] = useState('active')
   const [isPaused, setIsPaused] = useState(false)
-  const [viewMode, setViewMode] = useState<'list' | 'table'>(connectionViewMode)
-  const [visibleColumns, setVisibleColumns] = useState<Set<string>>(new Set(connectionTableColumns))
+  const [viewMode, setViewMode] = useDraftState(connectionViewMode, (value) => value)
+  const [visibleColumns, setVisibleColumns] = useDraftState(
+    connectionTableColumns,
+    (value) => new Set(value)
+  )
 
   const [iconMap, setIconMap] = useState<Record<string, string>>({})
   const [appNameCache, setAppNameCache] = useState<Record<string, string>>({})
@@ -85,7 +92,9 @@ const Connections: React.FC = () => {
   const activeConnectionsRef = useRef(activeConnections)
   const allConnectionsRef = useRef(allConnections)
   const isPausedRef = useRef(isPaused)
-  isPausedRef.current = isPaused
+  useEffect(() => {
+    isPausedRef.current = isPaused
+  }, [isPaused])
 
   const iconRequestQueue = useRef(new Set<string>())
   const processingIcons = useRef(new Set<string>())
@@ -103,14 +112,6 @@ const Connections: React.FC = () => {
   useEffect(() => {
     localStorage.setItem(CONNECTIONS_FILTER_KEY, filter)
   }, [filter])
-
-  useEffect(() => {
-    setViewMode(connectionViewMode)
-  }, [connectionViewMode])
-
-  useEffect(() => {
-    setVisibleColumns(new Set(connectionTableColumns))
-  }, [connectionTableColumns])
 
   const selectedConnection = useMemo(() => {
     if (!selected) return undefined
@@ -200,7 +201,7 @@ const Connections: React.FC = () => {
     [tab]
   )
 
-  const trashAllClosedConnection = (): void => {
+  function trashAllClosedConnection(): void {
     setClosedConnections((closedConns) => {
       const trashIds = new Set(closedConns.map((conn) => conn.id))
       setAllConnections((allConns) => {
@@ -212,7 +213,7 @@ const Connections: React.FC = () => {
     })
   }
 
-  const trashClosedConnection = (id: string): void => {
+  function trashClosedConnection(id: string): void {
     setAllConnections((allConns) => {
       const filtered = allConns.filter((conn) => conn.id !== id)
       cachedConnections = filtered
@@ -221,7 +222,7 @@ const Connections: React.FC = () => {
     setClosedConnections((closedConns) => closedConns.filter((conn) => conn.id !== id))
   }
 
-  const processAppNameQueue = useCallback(async () => {
+  const processAppNameQueue = useCallback(async function processQueue() {
     if (processingAppNames.current.size >= 3 || appNameRequestQueue.current.size === 0) return
 
     const pathsToProcess = Array.from(appNameRequestQueue.current).slice(0, 3)
@@ -246,11 +247,11 @@ const Connections: React.FC = () => {
     await Promise.all(promises)
 
     if (appNameRequestQueue.current.size > 0) {
-      processAppNameTimer.current = setTimeout(processAppNameQueue, 100)
+      processAppNameTimer.current = setTimeout(processQueue, 100)
     }
   }, [])
 
-  const processIconQueue = useCallback(async () => {
+  const processIconQueue = useCallback(async function processQueue() {
     if (processingIcons.current.size >= 5 || iconRequestQueue.current.size === 0) return
 
     const pathsToProcess = Array.from(iconRequestQueue.current).slice(0, 5)
@@ -292,11 +293,11 @@ const Connections: React.FC = () => {
 
     if (iconRequestQueue.current.size > 0) {
       if ('requestIdleCallback' in window) {
-        processIconIdleCallback.current = requestIdleCallback(() => processIconQueue(), {
+        processIconIdleCallback.current = requestIdleCallback(() => processQueue(), {
           timeout: 1000
         })
       } else {
-        processIconTimer.current = setTimeout(processIconQueue, 50)
+        processIconTimer.current = setTimeout(processQueue, 50)
       }
     }
   }, [])

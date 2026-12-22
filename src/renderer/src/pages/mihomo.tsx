@@ -166,7 +166,25 @@ const Mihomo: React.FC = () => {
 
   // WebUI 管理状态
   const [isWebUIModalOpen, setIsWebUIModalOpen] = useState(false)
-  const [allPanels, setAllPanels] = useState<WebUIPanel[]>([])
+  const [allPanels, setAllPanels] = useState<WebUIPanel[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem('webui-panels') ?? 'null')
+      if (
+        Array.isArray(saved) &&
+        saved.every(
+          (panel) =>
+            panel &&
+            typeof panel.id === 'string' &&
+            typeof panel.name === 'string' &&
+            typeof panel.url === 'string'
+        )
+      )
+        return saved
+    } catch {
+      /* Fall back to defaults for corrupt local preferences. */
+    }
+    return defaultWebUIPanels
+  })
   const [editingPanel, setEditingPanel] = useState<WebUIPanel | null>(null)
   const [newPanelName, setNewPanelName] = useState('')
   const [newPanelUrl, setNewPanelUrl] = useState('')
@@ -186,16 +204,6 @@ const Mihomo: React.FC = () => {
 
   // 生成随机端口 (范围 1024-65535)
   const generateRandomPort = () => Math.floor(Math.random() * (65535 - 1024 + 1)) + 1024
-
-  // 初始化面板列表
-  useEffect(() => {
-    const savedPanels = localStorage.getItem('webui-panels')
-    if (savedPanels) {
-      setAllPanels(JSON.parse(savedPanels))
-    } else {
-      setAllPanels(defaultWebUIPanels)
-    }
-  }, [])
 
   // 保存面板列表到 localStorage
   useEffect(() => {
@@ -287,7 +295,7 @@ const Mihomo: React.FC = () => {
   }
 
   // 用于高亮显示 URL 中的变量
-  const HighlightedUrl: React.FC<{ url: string }> = ({ url }) => {
+  const renderHighlightedUrl = (url: string): React.ReactElement => {
     const parts = url.split(/(%host|%port)/g)
 
     return (
@@ -307,14 +315,11 @@ const Mihomo: React.FC = () => {
   }
 
   // 可点击的变量标签组件
-  const ClickableVariableTag: React.FC<{
-    variable: string
-    onClick: (variable: string) => void
-  }> = ({ variable, onClick }) => {
+  const renderVariableTag = (variable: string): React.ReactElement => {
     return (
       <span
         className="bg-warning-200 text-warning-800 px-1 rounded ml-1 cursor-pointer hover:bg-warning-300"
-        onClick={() => onClick(variable)}
+        onClick={() => insertVariableAtCursor(variable)}
       >
         {variable}
       </span>
@@ -414,6 +419,7 @@ const Mihomo: React.FC = () => {
 
   // 打开模态框时获取标签
   const handleOpenModal = async () => {
+    setSelectedTag(specificVersion ?? '')
     onOpen()
     // 先显示缓存的标签（如果有）
     if (tags.length === 0) {
@@ -430,13 +436,6 @@ const Mihomo: React.FC = () => {
   const filteredTags = tags.filter((tag) =>
     tag.name.toLowerCase().includes(searchTerm.toLowerCase())
   )
-
-  // 当模态框打开时，确保选中当前版本
-  useEffect(() => {
-    if (isOpen && specificVersion) {
-      setSelectedTag(specificVersion)
-    }
-  }, [isOpen, specificVersion])
 
   return (
     <>
@@ -1484,9 +1483,8 @@ const Mihomo: React.FC = () => {
                   onValueChange={setNewPanelUrl}
                 />
                 <div className="text-xs text-default-500">
-                  {t('settings.webui.variableHint')}:
-                  <ClickableVariableTag variable="%host" onClick={insertVariableAtCursor} />
-                  <ClickableVariableTag variable="%port" onClick={insertVariableAtCursor} />
+                  {t('settings.webui.variableHint')}:{renderVariableTag('%host')}
+                  {renderVariableTag('%port')}
                 </div>
                 <div className="flex gap-2">
                   {editingPanel ? (
@@ -1534,7 +1532,7 @@ const Mihomo: React.FC = () => {
                   >
                     <div className="flex-1 mr-2">
                       <p className="font-medium">{panel.name}</p>
-                      <HighlightedUrl url={panel.url} />
+                      {renderHighlightedUrl(panel.url)}
                     </div>
                     <div className="flex gap-2">
                       <Button isIconOnly size="sm" color="primary" onPress={() => openWebUI(panel)}>

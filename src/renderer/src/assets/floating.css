@@ -28,3 +28,15 @@ html {
 * {
   user-select: none;
 }
+
+@keyframes floating-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floating-thumb {
+    animation: none !important;
+  }
+}

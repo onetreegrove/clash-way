@@ -7,8 +7,8 @@
   "author": "mihomo-party-org",
   "homepage": "https://clashparty.org",
   "scripts": {
-    "format": "prettier --write .",
-    "format:check": "prettier --list-different .",
+    "format": "prettier --write src package.json eslint.config.cjs vite.config.ts .github/workflows",
+    "format:check": "prettier --check src package.json eslint.config.cjs vite.config.ts .github/workflows",
     "lint": "eslint . --ext .js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix",
     "lint:check": "eslint . --ext .js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts",
     "review": "npm run format:check && npm run lint:check && npm run typecheck",
@@ -17,7 +17,7 @@
     "build": "vite build",
     "tauri": "tauri",
     "test": "vitest run",
-    "check": "pnpm lint:check && pnpm typecheck && pnpm test && pnpm build"
+    "check": "pnpm format:check && pnpm lint:check && pnpm typecheck && pnpm test && pnpm build"
   },
   "dependencies": {
     "@tauri-apps/api": "2.11.1",
@@ -38,6 +38,7 @@
     "yaml": "^2.9.0"
   },
   "devDependencies": {
+    "@eslint/js": "9.39.2",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",

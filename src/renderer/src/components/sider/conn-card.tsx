@@ -63,7 +63,9 @@ const ConnCard: React.FC<Props> = (props) => {
   const currentDownloadRef = useRef<number | undefined>(undefined)
   const hasShowTrafficRef = useRef(false)
   const showTrafficRef = useRef(showTraffic)
-  showTrafficRef.current = showTraffic
+  useEffect(() => {
+    showTrafficRef.current = showTraffic
+  }, [showTraffic])
 
   // Chart.js 配置
   const chartData = useMemo(() => {

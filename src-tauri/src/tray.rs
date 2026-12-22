@@ -21,6 +21,7 @@ use crate::{config::ConfigState, core::CoreState, profiles::ProfileState, tun::c
 const TRAY_ID: &str = "main-tray";
 const SHOW_WINDOW_ID: &str = "tray.show-window";
 const TUN_ID: &str = "tray.tun";
+const QUIT_ID: &str = "tray.quit";
 
 /// Creates the macOS tray and wires its TUN action to the transactional
 /// backend command. The returned tray handle is owned by Tauri's resource
@@ -28,7 +29,8 @@ const TUN_ID: &str = "tray.tun";
 pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     let show_window = MenuItem::with_id(app, SHOW_WINDOW_ID, "Show Window", true, None::<&str>)?;
     let tun_item = CheckMenuItem::with_id(app, TUN_ID, "TUN", true, false, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_window, &tun_item])?;
+    let quit = MenuItem::with_id(app, QUIT_ID, "Quit Clash Way", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_window, &tun_item, &quit])?;
 
     let tun_item_for_handler = tun_item.clone();
     let tun_enabled = Arc::new(AtomicBool::new(false));
@@ -42,6 +44,10 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
         .icon_as_template(true)
         .menu(&menu)
         .on_menu_event(move |app, event| {
+            if event.id() == QUIT_ID {
+                crate::desktop::quit_app(app.clone());
+                return;
+            }
             if event.id() == SHOW_WINDOW_ID {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();

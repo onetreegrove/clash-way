@@ -31,6 +31,10 @@ impl ExitCoordinator {
         }
     }
 
+    pub(crate) fn cleanup_finished(&self) -> bool {
+        self.state.load(Ordering::SeqCst) == 2
+    }
+
     pub(crate) fn start(&self, app: &AppHandle) -> Option<CleanupFuture> {
         if self
             .state
@@ -91,14 +95,14 @@ async fn cleanup(app: AppHandle) -> Result<(), String> {
     proxy.begin_shutdown();
     let mut errors = Vec::new();
 
+    if let Err(error) = proxy.shutdown_session().await {
+        errors.push(format!("system proxy shutdown failed: {}", error.message));
+    }
     if let Err(error) = core.shutdown_operation().await {
         errors.push(format!("Core stop failed: {error}"));
     }
     if let Err(error) = dns.restore().await {
         errors.push(format!("owned DNS restore failed: {error}"));
-    }
-    if let Err(error) = proxy.shutdown_session().await {
-        errors.push(format!("system proxy shutdown failed: {}", error.message));
     }
     if let Err(error) = launcher.shutdown().await {
         errors.push(format!("TUN supervisor shutdown failed: {error}"));

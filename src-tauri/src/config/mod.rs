@@ -29,7 +29,7 @@ impl ConfigKind {
         }
     }
 
-    fn default_yaml(self) -> &'static str {
+    pub(crate) fn default_yaml(self) -> &'static str {
         match self {
             Self::App => include_str!("default-app.yaml"),
             Self::Mihomo => include_str!("default-mihomo.yaml"),

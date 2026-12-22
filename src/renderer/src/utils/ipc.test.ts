@@ -22,7 +22,7 @@ describe('invokeIpc', () => {
 
   it('rejects unmigrated positional facade calls', async () => {
     await expect(getAppName('/Applications/Clash Party.app')).rejects.toThrow(
-      "Tauri command 'getAppName' requires a migrated named argument object"
+      "Feature 'getAppName' is not available in this build"
     )
   })
 })

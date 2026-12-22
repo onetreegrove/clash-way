@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, useCallback } from 'react'
 import MihomoIcon from './components/base/mihomo-icon'
 import { calcTraffic } from './utils/calc'
-import { showContextMenu, triggerMainWindow } from './utils/ipc'
+import { showMainWindow } from './platform/desktop'
+import { toast } from './components/base/toast'
+import { getSystemProxyState, listenSystemProxyState } from './platform/system-proxy'
 import { listenMihomoTraffic } from './platform/mihomo'
 import { manageListenerRegistration } from './platform/tauri'
 import { useAppConfig } from './hooks/use-app-config'
@@ -9,8 +11,8 @@ import { useTunState } from './hooks/use-tun-state'
 
 const FloatingApp: React.FC = () => {
   const { appConfig } = useAppConfig()
-  const { sysProxy, spinFloatingIcon = true } = appConfig || {}
-  const sysProxyEnabled = sysProxy?.enable
+  const { spinFloatingIcon = true } = appConfig || {}
+  const [sysProxyEnabled, setSysProxyEnabled] = useState(false)
   const tunEnabled = useTunState()?.effectiveEnabled ?? false
 
   const [upload, setUpload] = useState(0)
@@ -26,27 +28,23 @@ const FloatingApp: React.FC = () => {
     return 5
   }, [upload, download])
 
-  const [rotation, setRotation] = useState(0)
-
   useEffect(() => {
-    if (!spinFloatingIcon) return
-
-    let animationFrameId: number
-    const animate = (): void => {
-      setRotation((prev) => {
-        if (prev === 360) {
-          return 0
-        }
-        return prev + spinSpeed
-      })
-      animationFrameId = requestAnimationFrame(animate)
+    let active = true
+    const update = (state: ISystemProxyState): void => {
+      if (active) setSysProxyEnabled(state.enabled)
     }
-
-    animationFrameId = requestAnimationFrame(animate)
+    const dispose = manageListenerRegistration(
+      listenSystemProxyState(update),
+      'system-proxy://state-changed'
+    )
+    void getSystemProxyState()
+      .then(update)
+      .catch(() => undefined)
     return (): void => {
-      cancelAnimationFrame(animationFrameId)
+      active = false
+      dispose()
     }
-  }, [spinSpeed, spinFloatingIcon])
+  }, [])
 
   const handleTraffic = useCallback((info: IMihomoTrafficInfo | null) => {
     setUpload(info?.up ?? 0)
@@ -61,26 +59,24 @@ const FloatingApp: React.FC = () => {
     <div className="app-drag h-screen w-screen overflow-hidden">
       <div className="floating-bg border border-divider flex bg-content1 h-full w-full">
         <div className="flex justify-center items-center h-full aspect-square">
-          <div
-            onContextMenu={(e) => {
-              e.preventDefault()
-              showContextMenu()
-            }}
+          <button
+            type="button"
+            aria-label="Clash Way"
+            title="Clash Way"
             onClick={() => {
-              triggerMainWindow()
+              void showMainWindow().catch((error: unknown) => toast.error(String(error)))
             }}
             style={
-              spinFloatingIcon
+              spinFloatingIcon && spinSpeed > 0
                 ? {
-                    transform: `rotate(${rotation}deg)`,
-                    transition: 'transform 0.1s linear'
+                    animation: `floating-spin ${6 / spinSpeed}s linear infinite`
                   }
                 : {}
             }
             className={`app-nodrag cursor-pointer floating-thumb ${tunEnabled ? 'bg-secondary' : sysProxyEnabled ? 'bg-primary' : 'bg-default'} hover:opacity-hover h-[calc(100%-4px)] aspect-square`}
           >
             <MihomoIcon className="floating-icon text-primary-foreground h-full leading-full text-[22px] mx-auto" />
-          </div>
+          </button>
         </div>
         <div className="w-full overflow-hidden">
           <div className="flex flex-col justify-center h-full w-full">

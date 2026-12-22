@@ -22,12 +22,18 @@ const SubStore: React.FC = () => {
   const [backendPort, setBackendPort] = useState<number | undefined>()
   const [frontendPort, setFrontendPort] = useState<number | undefined>()
   const [isUpdating, setIsUpdating] = useState(false)
-  const getPort = async (): Promise<void> => {
-    setBackendPort(await subStorePort())
-    setFrontendPort(await subStoreFrontendPort())
-  }
   useEffect(() => {
-    getPort()
+    let active = true
+    void Promise.all([subStorePort(), subStoreFrontendPort()])
+      .then(([backend, frontend]) => {
+        if (!active) return
+        setBackendPort(backend)
+        setFrontendPort(frontend)
+      })
+      .catch(console.error)
+    return () => {
+      active = false
+    }
   }, [useCustomSubStore])
 
   if (!useCustomSubStore && !backendPort) return null
@@ -56,7 +62,8 @@ const SubStore: React.FC = () => {
                   setFrontendPort(0)
                   await stopSubStoreFrontendServer()
                   await startSubStoreFrontendServer()
-                  await getPort()
+                  setBackendPort(await subStorePort())
+                  setFrontendPort(await subStoreFrontendPort())
                   new Notification(t('substore.updateCompleted'))
                 } catch (e) {
                   new Notification(`${t('substore.updateFailed')}: ${e}`)

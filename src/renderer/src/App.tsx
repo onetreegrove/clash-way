@@ -1,6 +1,9 @@
 import { useTheme } from 'next-themes'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { NavigateFunction, useLocation, useNavigate, useRoutes } from 'react-router-dom'
+import { useLocation, useNavigate, useRoutes } from 'react-router-dom'
+import { useDraftState } from './hooks/use-draft-state'
+import { availableCards } from './platform/features'
+import { toast } from './components/base/toast'
 import OutboundModeSwitcher from '@renderer/components/sider/outbound-mode-switcher'
 import SysproxySwitcher from '@renderer/components/sider/sysproxy-switcher'
 import TunSwitcher from '@renderer/components/sider/tun-switcher'
@@ -39,18 +42,14 @@ import SubStoreCard from '@renderer/components/sider/substore-card'
 import NetworkCard from '@renderer/components/sider/network-card'
 import UsageCard from '@renderer/components/sider/usage-card'
 import { useTrafficLogger } from '@renderer/hooks/use-traffic-logger'
-import { createTourDriver, getDriver, startTourIfNeeded } from '@renderer/utils/tour'
+import { getDriver } from '@renderer/utils/tour'
 import 'driver.js/dist/driver.css'
-import { useTranslation } from 'react-i18next'
 import MihomoIcon from './components/base/mihomo-icon'
 import { SIDER_CARD_ROUTES, getSiderCardByPath, mergeSiderOrder } from './utils/sider'
-
-let navigate: NavigateFunction
 
 export { getDriver }
 
 const App: React.FC = () => {
-  const { t } = useTranslation()
   const { appConfig, patchAppConfig } = useAppConfig()
   const hasAppConfig = Boolean(appConfig)
   const {
@@ -80,15 +79,14 @@ const App: React.FC = () => {
   } = appConfig || {}
   useTrafficLogger(enableTrafficLogger)
   const narrowWidth = platform === 'darwin' ? 70 : 60
-  const [order, setOrder] = useState<SiderCardKey[]>(mergeSiderOrder(siderOrder))
-  const [siderWidthValue, setSiderWidthValue] = useState(siderWidth)
+  const [order, setOrder] = useDraftState(appConfig?.siderOrder, () => mergeSiderOrder(siderOrder))
+  const [siderWidthValue, setSiderWidthValue] = useDraftState(siderWidth, (width) => width)
   const siderWidthValueRef = useRef(siderWidthValue)
   const [resizing, setResizing] = useState(false)
   const resizingRef = useRef(resizing)
-  const tourInitialized = useRef(false)
   const sensors = useSensors(useSensor(PointerSensor))
   const { setTheme, systemTheme } = useTheme()
-  navigate = useNavigate()
+  const navigate = useNavigate()
   const location = useLocation()
   const page = useRoutes(routes)
 
@@ -104,11 +102,6 @@ const App: React.FC = () => {
       }
     }
   }, [useWindowFrame])
-
-  useEffect(() => {
-    setOrder(mergeSiderOrder(siderOrder))
-    setSiderWidthValue(siderWidth)
-  }, [siderOrder, siderWidth])
 
   useEffect(() => {
     if (!hasAppConfig) return
@@ -130,23 +123,17 @@ const App: React.FC = () => {
   }, [patchAppConfig])
 
   useEffect(() => {
-    if (!tourInitialized.current) {
-      tourInitialized.current = true
-      createTourDriver(t, navigate)
-      startTourIfNeeded()
-    }
-  }, [t])
-
-  useEffect(() => {
-    setNativeTheme(appTheme)
+    void setNativeTheme(appTheme).catch((error: unknown) => toast.error(String(error)))
     setTheme(appTheme)
     setTitlebar()
   }, [appTheme, systemTheme, setTheme, setTitlebar])
 
   useEffect(() => {
-    applyTheme(customTheme || 'default.css').then(() => {
-      setTitlebar()
-    })
+    applyTheme(customTheme || 'default.css')
+      .then(() => {
+        setTitlebar()
+      })
+      .catch((error: unknown) => toast.error(String(error)))
   }, [customTheme, setTitlebar])
 
   useEffect(() => {
@@ -217,10 +204,12 @@ const App: React.FC = () => {
           </div>
           <div className="h-[calc(100%-110px)] overflow-y-auto no-scrollbar">
             <div className="h-full w-full flex flex-col gap-2">
-              {order.map((key) => {
-                const Component = componentMap[key]
-                return <Component key={key} iconOnly={true} />
-              })}
+              {order
+                .filter((key) => availableCards.has(key))
+                .map((key) => {
+                  const Component = componentMap[key]
+                  return <Component key={key} iconOnly={true} />
+                })}
             </div>
           </div>
           <div className="mt-2 flex justify-center items-center h-12">
@@ -273,10 +262,12 @@ const App: React.FC = () => {
             <DndContext sensors={sensors} collisionDetection={closestCorners} onDragEnd={onDragEnd}>
               <div className="grid grid-cols-2 gap-2 m-2">
                 <SortableContext items={order}>
-                  {order.map((key) => {
-                    const Component = componentMap[key]
-                    return <Component key={key} />
-                  })}
+                  {order
+                    .filter((key) => availableCards.has(key))
+                    .map((key) => {
+                      const Component = componentMap[key]
+                      return <Component key={key} />
+                    })}
                 </SortableContext>
               </div>
             </DndContext>

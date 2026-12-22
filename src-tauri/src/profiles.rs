@@ -1,3 +1,4 @@
+mod subscription;
 use crate::{
     config::{merge_mihomo_values, ConfigState},
     core::CoreState,
@@ -704,20 +705,36 @@ impl ProfileState {
         Ok(())
     }
 
-    async fn add_local_profile_item(
+    async fn validate_candidate(
+        &self,
+        config: &ConfigState,
+        core: &CoreState,
+        content: &str,
+        id: &str,
+    ) -> Result<(), String> {
+        let profile = parse_profile_yaml(content, id)?;
+        let candidate = core
+            .stage_runtime_config(self.runtime_config_from_profile(config, profile)?)
+            .await?;
+        core.discard_staged_runtime_config(&candidate);
+        Ok(())
+    }
+
+    async fn add_profile_locked(
         &self,
         config: &ConfigState,
         core: &CoreState,
         mut item: Map<String, Value>,
     ) -> Result<Value, String> {
         let kind = item.get("type").and_then(Value::as_str).unwrap_or("local");
-        if kind != "local" {
-            return Err("remote profile download is not implemented yet".into());
+        let remote = kind == "remote";
+        if !remote && kind != "local" {
+            return Err("invalid profile type".into());
         }
         let content = item
             .remove("file")
             .and_then(|value| value.as_str().map(str::to_owned))
-            .ok_or_else(|| "local profile content is required".to_string())?;
+            .ok_or_else(|| "profile content is required".to_string())?;
         let id = item
             .remove("id")
             .and_then(|value| value.as_str().map(str::to_owned))
@@ -732,7 +749,7 @@ impl ProfileState {
         }
 
         item.insert("id".into(), Value::String(id.clone()));
-        item.insert("type".into(), Value::String("local".into()));
+        item.entry("type").or_insert(Value::String("local".into()));
         let mut next_index = old_index.clone();
         append_profile_item(&mut next_index, Value::Object(item))?;
 
@@ -742,15 +759,9 @@ impl ProfileState {
                 .as_object_mut()
                 .expect("profile index was validated")
                 .insert("current".into(), Value::String(id.clone()));
-            // Validate the initial selected profile before it becomes observable in the index.
-            let profile = parse_profile_yaml(&content, &id)?;
-            let candidate = core
-                .stage_runtime_config(self.runtime_config_from_profile(config, profile)?)
-                .await;
-            match candidate {
-                Ok(candidate) => core.discard_staged_runtime_config(&candidate),
-                Err(error) => return Err(error),
-            }
+        }
+        if select_new_profile || remote {
+            self.validate_candidate(config, core, &content, &id).await?;
         }
         let serialized_profile = serialize_profile_yaml(parse_profile_yaml(&content, &id)?, &id)?;
         let staged = self.stage_profile(&id, &content)?;
@@ -1283,15 +1294,36 @@ pub async fn add_profile_item(
     core: State<'_, CoreState>,
     item: Value,
 ) -> Result<Value, String> {
-    let _lock = state.mutation_lock.lock().await;
-    state.recover_pending_transaction(&config)?;
-    let item = item
+    let mut item = item
         .as_object()
         .cloned()
-        .ok_or_else(|| "profile item must be an object".to_string())?;
-    let index = state.add_local_profile_item(&config, &core, item).await?;
+        .ok_or("profile item must be an object")?;
+    if item.get("type").and_then(Value::as_str) == Some("remote") {
+        let content = subscription::download(&mut item, &config).await?;
+        item.insert("file".into(), Value::String(content));
+    }
+    let _lock = state.mutation_lock.lock().await;
+    if core.is_closing() {
+        return Err("application is shutting down".into());
+    }
+    state.recover_pending_transaction(&config)?;
+    let index = state.add_profile_locked(&config, &core, item).await?;
     app.emit("config://profiles-changed", index.clone())
         .map_err(|error| format!("failed to emit profile configuration change: {error}"))?;
+    Ok(index)
+}
+
+#[tauri::command]
+pub async fn refresh_profile_item(
+    app: AppHandle,
+    config: State<'_, ConfigState>,
+    state: State<'_, ProfileState>,
+    core: State<'_, CoreState>,
+    id: String,
+) -> Result<Value, String> {
+    let index = subscription::refresh(&state, &config, &core, &id).await?;
+    app.emit("config://profiles-changed", &index)
+        .map_err(|e| e.to_string())?;
     Ok(index)
 }
 
@@ -1308,6 +1340,9 @@ pub async fn update_profile_item(
         .as_object()
         .cloned()
         .ok_or_else(|| "profile item must be an object".to_string())?;
+    if item.get("type").and_then(Value::as_str) == Some("remote") {
+        subscription::url(&item)?;
+    }
     let index = state.update_profile_metadata(&config, item)?;
     app.emit("config://profiles-changed", index.clone())
         .map_err(|error| format!("failed to emit profile configuration change: {error}"))?;
@@ -1378,15 +1413,13 @@ pub async fn remove_profile_item(
             .and_then(|name| name.to_str())
             .ok_or_else(|| "invalid staged profile removal file name".to_string())?
             .to_string();
-        if let Err(error) = state.write_transaction(&serde_json::json!({
+        state.write_transaction(&serde_json::json!({
             "kind": "remove",
             "id": id,
             "old_index": old_index,
             "next_index": index,
             "staged": staged_name,
-        })) {
-            return Err(error);
-        }
+        }))?;
         if let Err(error) = fs::rename(&path, &staged) {
             state.clear_transaction()?;
             return Err(format!("failed to stage profile removal {id}: {error}"));
@@ -1710,7 +1743,7 @@ PY
         fs::write(core.runtime_config_path(), "mode: direct\n").unwrap();
 
         let index = profiles
-            .add_local_profile_item(
+            .add_profile_locked(
                 &config,
                 &core,
                 json!({
@@ -1761,7 +1794,7 @@ PY
             .await;
 
         let error = profiles
-            .add_local_profile_item(
+            .add_profile_locked(
                 &config,
                 &core,
                 json!({
@@ -1814,7 +1847,7 @@ PY
             .unwrap();
 
         let error = profiles
-            .add_local_profile_item(
+            .add_profile_locked(
                 &config,
                 &core,
                 json!({
@@ -1850,7 +1883,7 @@ PY
         config.fail_next_atomic_write_for_test();
 
         let error = profiles
-            .add_local_profile_item(
+            .add_profile_locked(
                 &config,
                 &core,
                 json!({

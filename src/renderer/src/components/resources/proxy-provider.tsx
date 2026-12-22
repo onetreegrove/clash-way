@@ -56,7 +56,9 @@ const ProxyProvider: React.FC = () => {
     return Object.values(data.providers)
       .filter((provider) => provider.vehicleType !== 'Compatible')
       .sort((a, b) => {
-        return (providerVehicleOrder[a.vehicleType] || 4) - (providerVehicleOrder[b.vehicleType] || 4)
+        return (
+          (providerVehicleOrder[a.vehicleType] || 4) - (providerVehicleOrder[b.vehicleType] || 4)
+        )
       })
   }, [data])
   const [updating, setUpdating] = useState(Array(providers.length).fill(false))

@@ -11,6 +11,7 @@ import BasePage from '@renderer/components/base/base-page'
 import { toast } from '@renderer/components/base/toast'
 import { getFilePath, readTextFile } from '@renderer/utils/ipc'
 import { useEffect, useRef, useState } from 'react'
+import { useDraftState } from '@renderer/hooks/use-draft-state'
 import { MdContentPaste } from 'react-icons/md'
 import {
   DndContext,
@@ -38,8 +39,8 @@ const Override: React.FC = () => {
     removeOverrideItem,
     mutateOverrideConfig
   } = useOverrideConfig()
-  const { items = [] } = overrideConfig || {}
-  const [sortedItems, setSortedItems] = useState(items)
+  const { items } = overrideConfig || {}
+  const [sortedItems, setSortedItems] = useDraftState(items, (value) => value ?? [])
   const [importing, setImporting] = useState(false)
   const [fileOver, setFileOver] = useState(false)
   const [url, setUrl] = useState('')
@@ -70,8 +71,9 @@ const Override: React.FC = () => {
         const newOrder = sortedItems.slice()
         const activeIndex = newOrder.findIndex((item) => item.id === active.id)
         const overIndex = newOrder.findIndex((item) => item.id === over.id)
-        newOrder.splice(activeIndex, 1)
-        newOrder.splice(overIndex, 0, items[activeIndex])
+        if (activeIndex < 0 || overIndex < 0) return
+        const [movedItem] = newOrder.splice(activeIndex, 1)
+        newOrder.splice(overIndex, 0, movedItem)
         setSortedItems(newOrder)
         await setOverrideConfig({ items: newOrder })
       }
@@ -79,10 +81,12 @@ const Override: React.FC = () => {
   }
 
   const addOverrideItemRef = useRef(addOverrideItem)
-  addOverrideItemRef.current = addOverrideItem
 
   const tRef = useRef(t)
-  tRef.current = t
+  useEffect(() => {
+    addOverrideItemRef.current = addOverrideItem
+    tRef.current = t
+  }, [addOverrideItem, t])
 
   useEffect(() => {
     const element = pageRef.current
@@ -134,10 +138,6 @@ const Override: React.FC = () => {
       element.removeEventListener('drop', handleDrop)
     }
   }, [])
-
-  useEffect(() => {
-    setSortedItems(items)
-  }, [items])
 
   return (
     <BasePage

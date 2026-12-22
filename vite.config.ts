@@ -1,9 +1,9 @@
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
-import { defineConfig } from 'vitest/config';
-import monacoEditorPluginModule from 'vite-plugin-monaco-editor';
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { defineConfig } from 'vitest/config'
+import monacoEditorPluginModule from 'vite-plugin-monaco-editor'
 
 const isObjectWithDefaultFunction = (
   module: unknown
@@ -11,13 +11,13 @@ const isObjectWithDefaultFunction = (
   module != null &&
   typeof module === 'object' &&
   'default' in module &&
-  typeof module.default === 'function';
+  typeof module.default === 'function'
 
 const monacoEditorPlugin = isObjectWithDefaultFunction(monacoEditorPluginModule)
   ? monacoEditorPluginModule.default
-  : monacoEditorPluginModule;
+  : monacoEditorPluginModule
 
-const projectRoot = fileURLToPath(new URL('.', import.meta.url));
+const projectRoot = fileURLToPath(new URL('.', import.meta.url))
 
 export default defineConfig({
   root: resolve(projectRoot, 'src/renderer'),
@@ -51,4 +51,4 @@ export default defineConfig({
     setupFiles: './src/test/setup.ts',
     clearMocks: true
   }
-});
+})

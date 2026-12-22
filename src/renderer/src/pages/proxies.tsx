@@ -1,12 +1,7 @@
 import { Avatar, Button, Card, CardBody, Chip } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import {
-  getImageDataURL,
-  mihomoChangeProxy,
-  mihomoCloseAllConnections,
-  mihomoProxyDelay
-} from '@renderer/utils/ipc'
+import { mihomoChangeProxy, mihomoCloseAllConnections, mihomoProxyDelay } from '@renderer/utils/ipc'
 import { CgDetailsLess, CgDetailsMore } from 'react-icons/cg'
 import { TbCircleLetterD } from 'react-icons/tb'
 import { FaLocationCrosshairs } from 'react-icons/fa6'
@@ -50,17 +45,9 @@ const useProxyState = (
     return []
   })
 
-  // 同步展开状态数组长度与 groups 长度
-  useEffect(() => {
-    if (groups.length !== isOpen.length) {
-      setIsOpen((prev) => {
-        if (groups.length > prev.length) {
-          return [...prev, ...Array(groups.length - prev.length).fill(false)]
-        }
-        return prev.slice(0, groups.length)
-      })
-    }
-  }, [groups.length, isOpen.length, setIsOpen])
+  if (groups.length !== isOpen.length) {
+    setIsOpen(Array.from({ length: groups.length }, (_, i) => isOpen[i] ?? false))
+  }
 
   // 保存展开状态
   useEffect(() => {
@@ -101,19 +88,12 @@ const Proxies: React.FC = () => {
   )
   const [searchValue, setSearchValue] = useState(Array(groups.length).fill(''))
 
-  // searchValue 初始化
-  useEffect(() => {
-    if (groups.length !== searchValue.length) {
-      setSearchValue(Array(groups.length).fill(''))
-    }
-  }, [groups.length, searchValue.length])
-
-  useEffect(() => {
-    setDelaying((prev) => {
-      if (prev.length === groups.length) return prev
-      return Array.from({ length: groups.length }, (_, i) => prev[i] ?? new Set<string>())
-    })
-  }, [groups.length])
+  if (groups.length !== searchValue.length) {
+    setSearchValue(Array(groups.length).fill(''))
+  }
+  if (groups.length !== delaying.length) {
+    setDelaying(Array.from({ length: groups.length }, (_, i) => delaying[i] ?? new Set<string>()))
+  }
 
   // 代理列表排序
   const sortProxies = useCallback((proxies: (IMihomoProxy | IMihomoGroup)[], order: string) => {
@@ -295,18 +275,6 @@ const Proxies: React.FC = () => {
 
   const renderGroupContent = useCallback(
     (index: number) => {
-      if (
-        groups[index]?.icon &&
-        groups[index].icon.startsWith('http') &&
-        !localStorage.getItem(groups[index].icon)
-      ) {
-        getImageDataURL(groups[index].icon)
-          .then((dataURL) => {
-            localStorage.setItem(groups[index].icon, dataURL)
-            mutate()
-          })
-          .catch(() => {})
-      }
       return groups[index] ? (
         <div
           className={`w-full pt-2 ${index === groupCounts.length - 1 && !isOpen[index] ? 'pb-2' : ''} px-2`}
@@ -440,7 +408,6 @@ const Proxies: React.FC = () => {
       t,
       searchValue,
       delaying,
-      mutate,
       setIsOpen,
       allProxies,
       cols,

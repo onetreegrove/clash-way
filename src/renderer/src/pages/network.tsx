@@ -25,6 +25,7 @@ import { IoMdGlobe, IoMdPulse } from 'react-icons/io'
 import { useTranslation } from 'react-i18next'
 import { fetchIPInfo, measureLatency } from '@renderer/utils/ipc'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
+import { useDraftState } from '@renderer/hooks/use-draft-state'
 
 type IPProvider = 'ip.sb' | 'ipwho.is' | 'ipapi.is'
 
@@ -289,14 +290,11 @@ const IPPage: React.FC = () => {
   const [latencyResults, setLatencyResults] = useState<Record<string, LatencyResult>>({})
   const [testingLatency, setTestingLatency] = useState(false)
   const appConfigLoaded = appConfig !== undefined
-  const [cardOrder, setCardOrder] = useState<NetworkInfoCardKey[]>(() =>
-    mergeNetworkInfoCardOrder(appConfig?.networkInfoCardOrder)
+  const [cardOrder, setCardOrder] = useDraftState(
+    appConfig?.networkInfoCardOrder,
+    mergeNetworkInfoCardOrder
   )
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
-
-  useEffect(() => {
-    setCardOrder(mergeNetworkInfoCardOrder(appConfig?.networkInfoCardOrder))
-  }, [appConfig?.networkInfoCardOrder])
 
   const handleCardDragEnd = useCallback(
     async (event: DragEndEvent): Promise<void> => {
@@ -315,7 +313,7 @@ const IPPage: React.FC = () => {
       setCardOrder(nextOrder)
       await patchAppConfig({ networkInfoCardOrder: nextOrder })
     },
-    [cardOrder, patchAppConfig]
+    [cardOrder, patchAppConfig, setCardOrder]
   )
 
   const customLatencyTargets = useMemo(
@@ -442,6 +440,8 @@ const IPPage: React.FC = () => {
 
   useEffect(() => {
     if (!appConfigLoaded) return
+    // An external measurement starts here; publish its pending state immediately.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     testAllLatencies()
   }, [appConfigLoaded, testAllLatencies])
 
@@ -479,6 +479,8 @@ const IPPage: React.FC = () => {
   )
 
   useEffect(() => {
+    // Start the initial network request with its loading indicator.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchIP()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -488,7 +490,7 @@ const IPPage: React.FC = () => {
     navigator.clipboard.writeText(ipInfo.ip)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
-  }, [ipInfo?.ip])
+  }, [ipInfo])
 
   return (
     <BasePage title={t('network.title')}>

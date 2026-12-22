@@ -19,12 +19,16 @@ const InterfaceModal: React.FC<Props> = (props) => {
   const { onClose } = props
   const { t } = useTranslation()
   const [info, setInfo] = useState<Record<string, NetworkInterfaceInfo[]>>({})
-  const getInfo = async (): Promise<void> => {
-    setInfo(await getInterfaces())
-  }
-
   useEffect(() => {
-    getInfo()
+    let active = true
+    void getInterfaces()
+      .then((value) => {
+        if (active) setInfo(value)
+      })
+      .catch(console.error)
+    return () => {
+      active = false
+    }
   }, [])
 
   return (

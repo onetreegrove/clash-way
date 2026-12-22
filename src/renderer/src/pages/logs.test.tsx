@@ -29,7 +29,13 @@ vi.mock('react-virtuoso', () => ({
   }: {
     data: IMihomoLogInfo[]
     itemContent: (index: number, log: IMihomoLogInfo) => ReactNode
-  }) => <div>{data.map((log, index) => <div key={index}>{itemContent(index, log)}</div>)}</div>
+  }) => (
+    <div>
+      {data.map((log, index) => (
+        <div key={index}>{itemContent(index, log)}</div>
+      ))}
+    </div>
+  )
 }))
 
 vi.mock('react-i18next', () => ({

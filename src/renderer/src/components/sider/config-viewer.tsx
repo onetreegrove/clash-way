@@ -11,13 +11,20 @@ const ConfigViewer: React.FC<Props> = (props) => {
   const { t } = useTranslation()
   const { onClose } = props
   const [currData, setCurrData] = useState('')
-
-  const getContent = async (): Promise<void> => {
-    setCurrData(await getRuntimeConfigStr())
-  }
+  const [error, setError] = useState<string>()
 
   useEffect(() => {
-    getContent()
+    let active = true
+    void getRuntimeConfigStr()
+      .then((value) => {
+        if (active) setCurrData(value)
+      })
+      .catch((error: unknown) => {
+        if (active) setError(String(error))
+      })
+    return () => {
+      active = false
+    }
   }, [])
 
   return (
@@ -33,6 +40,11 @@ const ConfigViewer: React.FC<Props> = (props) => {
       <ModalContent className="h-full w-[calc(100%-100px)]">
         <ModalHeader className="flex pb-0 app-drag">{t('sider.cards.config')}</ModalHeader>
         <ModalBody className="h-full">
+          {error && (
+            <p role="alert" className="break-words text-danger">
+              {error}
+            </p>
+          )}
           <BaseEditor language="yaml" value={currData} readOnly={true} />
         </ModalBody>
         <ModalFooter className="pt-0">

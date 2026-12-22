@@ -6,6 +6,7 @@ import useSWR from 'swr'
 import { platform } from '@renderer/utils/init'
 import { MdNewReleases } from 'react-icons/md'
 import UpdaterModal from './updater-modal'
+import { automaticUpdatesAvailable } from '@renderer/platform/features'
 
 interface Props {
   iconOnly?: boolean
@@ -17,7 +18,7 @@ const UpdaterButton: React.FC<Props> = (props) => {
   const { autoCheckUpdate, useWindowFrame = false } = appConfig || {}
   const [openModal, setOpenModal] = useState(false)
   const { data: latest } = useSWR(
-    autoCheckUpdate ? 'checkUpdate' : undefined,
+    autoCheckUpdate && automaticUpdatesAvailable ? 'checkUpdate' : undefined,
     autoCheckUpdate ? checkUpdate : (): undefined => {},
     {
       refreshInterval: 1000 * 60 * 10

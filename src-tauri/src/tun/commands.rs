@@ -67,7 +67,7 @@ pub struct TunCommandError {
     pub rollback_status: TunRollbackStatus,
     pub uncertain: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub core_snapshot: Option<CoreSnapshot>,
+    pub core_snapshot: Option<Box<CoreSnapshot>>,
 }
 
 impl TunCommandError {
@@ -318,7 +318,7 @@ impl TunCommandState {
                 "migrationReadinessFailed"
             };
             let mut error = TunCommandError::new(code, message);
-            error.core_snapshot = core.transaction_snapshot().await.ok();
+            error.core_snapshot = core.transaction_snapshot().await.ok().map(Box::new);
             return Err(self.finish_error_with_known_state(error).await);
         }
 
@@ -529,7 +529,7 @@ impl TunCommandState {
         self.finish_success(desired_enabled, effective_enabled)
             .await;
         if let Some(mut error) = terminal_error {
-            error.core_snapshot = core.transaction_snapshot().await.ok();
+            error.core_snapshot = core.transaction_snapshot().await.ok().map(Box::new);
             if let Some(publish_error) = publish_error {
                 error.message = format!(
                     "{}; the disabled configuration event could not be published: {publish_error}",
@@ -639,7 +639,7 @@ impl TunCommandState {
         }
         if let Err(message) = core.ensure_operation_with_runtime_config(runtime).await {
             let mut error = TunCommandError::new("reconcileFailed", message);
-            error.core_snapshot = core.transaction_snapshot().await.ok();
+            error.core_snapshot = core.transaction_snapshot().await.ok().map(Box::new);
             return Err(self.finish_error_with_known_state(error).await);
         }
 
@@ -649,7 +649,7 @@ impl TunCommandState {
                 format!("Mihomo controller capability is unavailable after wake: {message}"),
             );
             error.uncertain = true;
-            error.core_snapshot = core.transaction_snapshot().await.ok();
+            error.core_snapshot = core.transaction_snapshot().await.ok().map(Box::new);
             return Err(self.finish_error_with_known_state(error).await);
         }
 
@@ -933,7 +933,7 @@ impl TunCommandState {
                         );
                         error.rollback_status = TunRollbackStatus::Failed;
                         error.uncertain = true;
-                        error.core_snapshot = Some(rollback.snapshot);
+                        error.core_snapshot = Some(Box::new(rollback.snapshot));
                         return Err(self.finish_error(config, core, error).await);
                     }
                     if attempt + 1 == MAX_CAS_ATTEMPTS {
@@ -965,7 +965,7 @@ impl TunCommandState {
                             );
                             error.rollback_status = TunRollbackStatus::Failed;
                             error.uncertain = true;
-                            error.core_snapshot = Some(rollback.snapshot);
+                            error.core_snapshot = Some(Box::new(rollback.snapshot));
                             return Err(self.finish_error(config, core, error).await);
                         }
                     }
@@ -975,6 +975,8 @@ impl TunCommandState {
         unreachable!("bounded TUN CAS loop returns from every terminal branch")
     }
 
+    // Transaction callbacks stay separate from the borrowed state owners.
+    #[allow(clippy::too_many_arguments)]
     async fn apply_settings<FM, FA, H>(
         &self,
         config: &ConfigState,
@@ -1278,7 +1280,7 @@ impl TunCommandState {
                         );
                         error.rollback_status = TunRollbackStatus::Failed;
                         error.uncertain = true;
-                        error.core_snapshot = Some(rollback.snapshot);
+                        error.core_snapshot = Some(Box::new(rollback.snapshot));
                         return Err(self.finish_error(config, core, error).await);
                     }
                     if attempt + 1 == MAX_CAS_ATTEMPTS {
@@ -1319,7 +1321,7 @@ impl TunCommandState {
                             );
                             error.rollback_status = TunRollbackStatus::Failed;
                             error.uncertain = true;
-                            error.core_snapshot = Some(rollback.snapshot);
+                            error.core_snapshot = Some(Box::new(rollback.snapshot));
                             return Err(self.finish_error(config, core, error).await);
                         }
                     }
@@ -1353,7 +1355,7 @@ impl TunCommandState {
         mut error: TunCommandError,
     ) -> TunCommandError {
         if error.core_snapshot.is_none() {
-            error.core_snapshot = core.transaction_snapshot().await.ok();
+            error.core_snapshot = core.transaction_snapshot().await.ok().map(Box::new);
         }
         let mut snapshot = self.snapshot.lock().await;
         snapshot.desired_enabled = desired_enabled;
@@ -1399,7 +1401,7 @@ impl TunCommandState {
         };
         if error.core_snapshot.is_none() {
             match core.transaction_snapshot().await {
-                Ok(snapshot) => error.core_snapshot = Some(snapshot),
+                Ok(snapshot) => error.core_snapshot = Some(Box::new(snapshot)),
                 Err(snapshot_error) => {
                     error.uncertain = true;
                     error.message = format!(
@@ -1646,9 +1648,9 @@ pub async fn set_tun_enabled_transaction(
 ) -> Result<TunState, TunCommandError> {
     let result = state
         .set_enabled(
-            &config,
-            &profiles,
-            &core,
+            config,
+            profiles,
+            core,
             enable,
             |controlled| {
                 app.emit("config://mihomo-changed", controlled)
@@ -1657,7 +1659,7 @@ pub async fn set_tun_enabled_transaction(
             |_, _, _| {},
         )
         .await;
-    let result = settle_dns_reconcile(&state, &config, &core, &dns, result).await;
+    let result = settle_dns_reconcile(state, config, core, dns, result).await;
     emit_tun_result(app, &result);
     result
 }
@@ -1776,7 +1778,7 @@ pub(crate) async fn settle_dns_reconcile(
                 format!("TUN state was committed, but owned DNS reconciliation failed: {message}"),
             );
             error.uncertain = message.contains("rollback also failed");
-            error.core_snapshot = core.transaction_snapshot().await.ok();
+            error.core_snapshot = core.transaction_snapshot().await.ok().map(Box::new);
             Err(state.finish_error_with_known_state(error).await)
         }
         (Err(mut error), Err(message)) => {
@@ -2458,7 +2460,7 @@ mod tests {
         );
         assert!(snapshot.desired_enabled);
         assert!(snapshot.effective_enabled);
-        let payloads = launcher.reload_payloads.lock().unwrap();
+        let payloads = launcher.reload_payloads.lock().unwrap().clone();
         assert_eq!(payloads.len(), 1);
         let payload: Value = serde_yaml::from_str(&payloads[0]).unwrap();
         assert_eq!(payload["tun"]["mtu"], 1380);

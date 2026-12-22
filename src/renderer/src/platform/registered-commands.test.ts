@@ -1,0 +1,44 @@
+import rust from '../../../../src-tauri/src/lib.rs?raw'
+import { describe, expect, it, vi } from 'vitest'
+
+const { invokeCommand } = vi.hoisted(() => ({ invokeCommand: vi.fn().mockResolvedValue({}) }))
+vi.mock('./tauri', () => ({ invokeCommand, listenToEvent: vi.fn() }))
+
+import * as desktop from './desktop'
+import * as core from './core'
+import * as migration from './migration'
+
+describe('startup and desktop registration contract', () => {
+  it('registers the commands actually invoked by the public wrappers', async () => {
+    await desktop.setNativeTheme('system')
+    await desktop.showMainWindow()
+    await desktop.closeMainWindow()
+    await desktop.showFloatingWindow()
+    await desktop.closeFloatingWindow()
+    await desktop.setAlwaysOnTop(true)
+    await desktop.isAlwaysOnTop()
+    await desktop.getRuntimeConfig()
+    await desktop.getRuntimeConfigStr()
+    await desktop.quitApp()
+    await core.getCoreState()
+    await core.startCore()
+    await core.stopCore()
+    await core.restartCore()
+    await core.setOutboundMode('rule')
+    await migration.getLegacyMigrationState()
+    await migration.discoverLegacyData()
+    await migration.runLegacyMigration('/legacy')
+    await migration.skipLegacyMigration()
+
+    const handler = rust.match(/tauri::generate_handler!\[([\s\S]*?)\]/)?.[1]
+    expect(handler).toBeDefined()
+    const registered = new Set(
+      Array.from((handler ?? '').matchAll(/::(\w+)\s*,?/g), (match) => match[1])
+    )
+    for (const [command] of invokeCommand.mock.calls) {
+      expect(registered, `Rust must register ${command}`).toContain(command)
+    }
+    expect(invokeCommand).toHaveBeenCalledWith('set_always_on_top', { alwaysOnTop: true })
+    expect(invokeCommand).toHaveBeenCalledWith('run_legacy_migration', { source: '/legacy' })
+  })
+})

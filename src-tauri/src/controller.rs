@@ -64,6 +64,7 @@ impl ControllerClient {
             return Err("Mihomo controller URL must use the loopback HTTP endpoint".into());
         }
         let client = Client::builder()
+            .no_proxy()
             .connect_timeout(request_timeout)
             .timeout(request_timeout)
             .build()

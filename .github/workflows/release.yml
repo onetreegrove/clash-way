@@ -7,15 +7,21 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to package and publish
-        required: true
+        description: Existing tag for a draft release. Leave blank to verify the selected commit only.
+        required: false
         type: string
 
 permissions:
   contents: read
 
 jobs:
+  check:
+    uses: ./.github/workflows/check.yml
+    with:
+      ref: ${{ inputs.tag || github.sha }}
+
   build:
+    needs: check
     name: Build ${{ matrix.arch }} DMG
     runs-on: macos-latest
     strategy:
@@ -34,6 +40,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -43,7 +51,7 @@ jobs:
       - name: Install Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: pnpm
 
       - name: Install Rust
@@ -78,13 +86,17 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: pnpm tauri build --target "${TARGET}" --no-sign --ci
 
-      - name: Verify DMG architecture and minimum macOS version
+      - name: Verify DMG executables, architecture, sidecar hash and minimum macOS version
         env:
           TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+          SIDECAR_SHA256: ${{ matrix.sidecar_sha256 }}
         run: |
           set -euo pipefail
           dmg="$(find "src-tauri/target/${TARGET}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' -print -quit)"
           test -n "${dmg}"
+          hdiutil verify "${dmg}"
+          shasum -a 256 "${dmg}" >> "$GITHUB_STEP_SUMMARY"
           tmp="$(mktemp -d)"
           attached=0
           cleanup() {
@@ -93,8 +105,18 @@ jobs:
           trap cleanup EXIT
           hdiutil attach -nobrowse -readonly -mountpoint "${tmp}" "${dmg}" >/dev/null
           attached=1
-          file "${tmp}/Clash Way.app/Contents/MacOS/app" "${tmp}/Clash Way.app/Contents/MacOS/mihomo"
-          otool -l "${tmp}/Clash Way.app/Contents/MacOS/app" | grep -A3 LC_BUILD_VERSION | grep 'minos 13.0'
+          binaries="${tmp}/Clash Way.app/Contents/MacOS"
+          for name in app mihomo; do
+            test -x "${binaries}/${name}"
+            test ! -L "${binaries}/${name}"
+            lipo "${binaries}/${name}" -verify_arch "${ARCH}"
+          done
+          echo "${SIDECAR_SHA256}  ${binaries}/mihomo" | shasum -a 256 -c -
+          otool -l "${binaries}/app" | grep -A3 LC_BUILD_VERSION | grep 'minos 13.0'
+          plutil -lint "${tmp}/Clash Way.app/Contents/Info.plist"
+          if [ "$(uname -m)" = "${ARCH}" ] || arch -"${ARCH}" /usr/bin/true 2>/dev/null; then
+            HOME="$(mktemp -d)" "${binaries}/mihomo" -t -f "$PWD/src-tauri/src/config/default-mihomo.yaml"
+          fi
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4
@@ -105,6 +127,7 @@ jobs:
           retention-days: 14
 
   publish:
+    if: github.event_name == 'push' || inputs.tag != ''
     name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest

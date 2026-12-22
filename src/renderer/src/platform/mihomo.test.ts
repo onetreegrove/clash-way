@@ -82,7 +82,9 @@ describe('Mihomo controller command bridge', () => {
     await expect(mihomoCloseConnection('connection/a')).resolves.toBeUndefined()
     await expect(mihomoCloseAllConnections()).resolves.toBeUndefined()
     await expect(mihomoRulesDisable({ '0': true })).resolves.toBeUndefined()
-    await expect(mihomoProxyDelay('Proxy A', 'https://example.test/delay', 2500)).resolves.toBe(delay)
+    await expect(mihomoProxyDelay('Proxy A', 'https://example.test/delay', 2500)).resolves.toBe(
+      delay
+    )
     await expect(mihomoGroupDelay('Group A')).resolves.toBe(groupDelay)
 
     expect(invokeCommand).toHaveBeenNthCalledWith(1, 'mihomo_change_proxy', {
@@ -90,9 +92,13 @@ describe('Mihomo controller command bridge', () => {
       proxy: 'Proxy A'
     })
     expect(invokeCommand).toHaveBeenNthCalledWith(2, 'mihomo_unfixed_proxy', { group: 'Group A' })
-    expect(invokeCommand).toHaveBeenNthCalledWith(3, 'mihomo_close_connection', { id: 'connection/a' })
+    expect(invokeCommand).toHaveBeenNthCalledWith(3, 'mihomo_close_connection', {
+      id: 'connection/a'
+    })
     expect(invokeCommand).toHaveBeenNthCalledWith(4, 'mihomo_close_all_connections')
-    expect(invokeCommand).toHaveBeenNthCalledWith(5, 'mihomo_rules_disable', { rules: { '0': true } })
+    expect(invokeCommand).toHaveBeenNthCalledWith(5, 'mihomo_rules_disable', {
+      rules: { '0': true }
+    })
     expect(invokeCommand).toHaveBeenNthCalledWith(6, 'mihomo_proxy_delay', {
       proxy: 'Proxy A',
       url: 'https://example.test/delay',

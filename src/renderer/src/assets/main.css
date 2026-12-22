@@ -10,11 +10,6 @@
     'Open Sans', 'Helvetica Neue', sans-serif;
 }
 
-@font-face {
-  font-family: 'Noto Color Emoji';
-  src: url('./NotoColorEmoji.ttf');
-}
-
 .driver-popover {
   background-color: hsl(var(--heroui-content2)) !important;
   border-radius: 8px !important;

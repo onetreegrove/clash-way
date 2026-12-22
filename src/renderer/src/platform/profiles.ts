@@ -33,3 +33,15 @@ export function removeProfileItem(id: string): Promise<IProfileConfig> {
 export function changeCurrentProfile(id: string): Promise<IProfileConfig> {
   return invokeCommand<IProfileConfig>('change_current_profile', { id })
 }
+
+const refreshing = new Map<string, Promise<IProfileConfig>>()
+
+export function refreshProfileItem(id: string): Promise<IProfileConfig> {
+  const pending = refreshing.get(id)
+  if (pending) return pending
+  const task = invokeCommand<IProfileConfig>('refresh_profile_item', { id }).finally(() => {
+    refreshing.delete(id)
+  })
+  refreshing.set(id, task)
+  return task
+}

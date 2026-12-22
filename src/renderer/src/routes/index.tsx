@@ -1,99 +1,56 @@
+import { lazy, Suspense, type ReactNode } from 'react'
+import { Spinner } from '@heroui/react'
 import { Navigate } from 'react-router-dom'
-import NetworkPage from '@renderer/pages/network'
-import Override from '@renderer/pages/override'
-import Proxies from '@renderer/pages/proxies'
-import Rules from '@renderer/pages/rules'
-import Settings from '@renderer/pages/settings'
-import Profiles from '@renderer/pages/profiles'
-import Logs from '@renderer/pages/logs'
-import Connections from '@renderer/pages/connections'
-import Mihomo from '@renderer/pages/mihomo'
-import Sysproxy from '@renderer/pages/sysproxy'
-import Tun from '@renderer/pages/tun'
-import Resources from '@renderer/pages/resources'
-import DNS from '@renderer/pages/dns'
-import Sniffer from '@renderer/pages/sniffer'
-import SubStore from '@renderer/pages/substore'
-import Traffic from '@renderer/pages/traffic'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
+import { useProfileConfig } from '@renderer/hooks/use-profile-config'
+import { availableCards } from '@renderer/platform/features'
 import { getSiderCardRoute } from '@renderer/utils/sider'
 
-const HomeRedirect: React.FC = () => {
-  const { appConfig } = useAppConfig()
+const Profiles = lazy(() => import('@renderer/pages/profiles'))
+const Proxies = lazy(() => import('@renderer/pages/proxies'))
+const Rules = lazy(() => import('@renderer/pages/rules'))
+const Logs = lazy(() => import('@renderer/pages/logs'))
+const Connections = lazy(() => import('@renderer/pages/connections'))
+const CoreStatus = lazy(() => import('@renderer/pages/core-status'))
+const Settings = lazy(() => import('@renderer/pages/runtime-settings'))
+const Sysproxy = lazy(() => import('@renderer/pages/sysproxy'))
+const Tun = lazy(() => import('@renderer/pages/tun'))
 
-  if (!appConfig) return null
-  return <Navigate to={getSiderCardRoute(appConfig.lastSelectedSiderCard)} replace />
+export function HomeRedirect(): React.JSX.Element | null {
+  const { appConfig } = useAppConfig()
+  const { profileConfig } = useProfileConfig()
+  if (!appConfig || !profileConfig) return null
+  const card = appConfig.lastSelectedSiderCard
+  const destination =
+    profileConfig.current && card && availableCards.has(card)
+      ? getSiderCardRoute(card)
+      : '/profiles'
+  return <Navigate to={destination} replace />
 }
 
+const page = (element: ReactNode): ReactNode => (
+  <Suspense
+    fallback={
+      <div className="flex h-full items-center justify-center">
+        <Spinner />
+      </div>
+    }
+  >
+    {element}
+  </Suspense>
+)
+
 const routes = [
-  {
-    path: '/network',
-    element: <NetworkPage />
-  },
-  {
-    path: '/mihomo',
-    element: <Mihomo />
-  },
-  {
-    path: '/sysproxy',
-    element: <Sysproxy />
-  },
-  {
-    path: '/tun',
-    element: <Tun />
-  },
-  {
-    path: '/proxies',
-    element: <Proxies />
-  },
-  {
-    path: '/rules',
-    element: <Rules />
-  },
-  {
-    path: '/resources',
-    element: <Resources />
-  },
-  {
-    path: '/dns',
-    element: <DNS />
-  },
-  {
-    path: '/sniffer',
-    element: <Sniffer />
-  },
-  {
-    path: '/logs',
-    element: <Logs />
-  },
-  {
-    path: '/connections',
-    element: <Connections />
-  },
-  {
-    path: '/override',
-    element: <Override />
-  },
-  {
-    path: '/profiles',
-    element: <Profiles />
-  },
-  {
-    path: '/settings',
-    element: <Settings />
-  },
-  {
-    path: '/substore',
-    element: <SubStore />
-  },
-  {
-    path: '/traffic',
-    element: <Traffic />
-  },
-  {
-    path: '/',
-    element: <HomeRedirect />
-  }
+  { path: '/profiles', element: page(<Profiles />) },
+  { path: '/proxies', element: page(<Proxies />) },
+  { path: '/rules', element: page(<Rules />) },
+  { path: '/logs', element: page(<Logs />) },
+  { path: '/connections', element: page(<Connections />) },
+  { path: '/mihomo', element: page(<CoreStatus />) },
+  { path: '/settings', element: page(<Settings />) },
+  { path: '/sysproxy', element: page(<Sysproxy />) },
+  { path: '/tun', element: page(<Tun />) },
+  { path: '*', element: <HomeRedirect /> }
 ]
 
 export default routes

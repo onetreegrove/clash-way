@@ -4,6 +4,12 @@ import BorderSwitch from '@renderer/components/base/border-swtich'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { emitIpc, triggerSysProxy } from '@renderer/utils/ipc'
+import {
+  getSystemProxyState,
+  listenSystemProxyState,
+  listenSystemProxyError
+} from '@renderer/platform/system-proxy'
+import { manageListenerRegistration } from '@renderer/platform/tauri'
 import { AiOutlineGlobal } from 'react-icons/ai'
 import React from 'react'
 import { useSortable } from '@dnd-kit/sortable'
@@ -21,8 +27,35 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
   const navigate = useNavigate()
   const match = location.pathname.includes('/sysproxy')
   const { appConfig } = useAppConfig()
-  const { sysProxy, sysproxyCardStatus = 'col-span-1', disableAnimations = false } = appConfig || {}
-  const { enable } = sysProxy || {}
+  const { sysproxyCardStatus = 'col-span-1', disableAnimations = false } = appConfig || {}
+  const [enable, setEnabled] = React.useState(false)
+  React.useEffect(() => {
+    let active = true
+    let received = false
+    const dispose = manageListenerRegistration(
+      listenSystemProxyState((state) => {
+        received = true
+        if (active) setEnabled(state.enabled)
+      }),
+      'system-proxy://state-changed'
+    )
+    const disposeErrors = manageListenerRegistration(
+      listenSystemProxyError((error) => {
+        if (active) toast.error(error.message)
+      }),
+      'system-proxy://error'
+    )
+    void getSystemProxyState()
+      .then((state) => {
+        if (active && !received) setEnabled(state.enabled)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+      dispose()
+      disposeErrors()
+    }
+  }, [])
   const {
     attributes,
     listeners,
@@ -36,7 +69,7 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
   const transform = tf ? { x: tf.x, y: tf.y, scaleX: 1, scaleY: 1 } : null
   const onChange = async (enable: boolean): Promise<void> => {
     try {
-      await triggerSysProxy(enable)
+      setEnabled((await triggerSysProxy(enable)).enabled)
 
       void emitIpc('desktop://floating-refresh', undefined)
       void emitIpc('desktop://tray-refresh', undefined)

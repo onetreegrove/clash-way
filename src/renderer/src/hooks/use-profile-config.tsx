@@ -8,6 +8,8 @@ import {
   removeProfileItem as remove,
   updateProfileItem as update
 } from '@renderer/platform/profiles'
+import { scheduleProfiles } from '@renderer/platform/profile-scheduler'
+import { toast } from '@renderer/components/base/toast'
 import { emitIpc } from '@renderer/utils/ipc'
 import { createConfigContext } from './create-config-context'
 
@@ -42,6 +44,8 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
   const { t } = useTranslation()
   const targetProfileId = useRef<string | null>(null)
   const pendingTask = useRef<Promise<void> | null>(null)
+
+  React.useEffect(() => scheduleProfiles(config?.items ?? [], toast.error), [config?.items])
 
   const withErrorHandling = useCallback(
     (action: () => Promise<void>, errorKey: string, updateTray = true) =>
@@ -100,7 +104,10 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
       const targetId = targetProfileId.current
       targetProfileId.current = null
 
-      pendingTask.current = change(targetId).then(() => undefined)
+      pendingTask.current = change(targetId).then((committed) => {
+        void mutate(committed, false)
+        void emitIpc('desktop://tray-refresh', undefined)
+      })
       try {
         await pendingTask.current
       } catch (e) {
@@ -121,15 +128,10 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
     async (id: string) => {
       if (targetProfileId.current === id) return
 
-      if (config) {
-        mutate({ ...config, current: id }, false)
-        void emitIpc('desktop://tray-refresh', undefined)
-      }
-
       targetProfileId.current = id
       await processChange()
     },
-    [config, mutate, processChange]
+    [processChange]
   )
 
   React.useEffect(() => {

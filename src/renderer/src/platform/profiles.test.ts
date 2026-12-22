@@ -36,7 +36,9 @@ describe('profile command bridge', () => {
     await expect(getProfileItem('local')).resolves.toBe(profile)
     await expect(getProfileStr('local')).resolves.toBe('proxies: []\n')
     await expect(setProfileStr('local', 'proxies: []\n')).resolves.toBeUndefined()
-    await expect(addProfileItem({ name: 'Local', type: 'local', file: 'proxies: []\n' })).resolves.toBe(index)
+    await expect(
+      addProfileItem({ name: 'Local', type: 'local', file: 'proxies: []\n' })
+    ).resolves.toBe(index)
     await expect(updateProfileItem(profile)).resolves.toBe(index)
     await expect(removeProfileItem('local')).resolves.toBe(index)
     await expect(changeCurrentProfile('local')).resolves.toBe(index)

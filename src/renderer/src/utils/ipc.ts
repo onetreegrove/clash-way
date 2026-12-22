@@ -37,6 +37,22 @@ import {
   updateProfileItem
 } from '@renderer/platform/profiles'
 import { triggerSysProxy } from '@renderer/platform/system-proxy'
+export { restartCore } from '@renderer/platform/core'
+export {
+  getVersion,
+  getPlatform,
+  setNativeTheme,
+  showMainWindow,
+  triggerMainWindow,
+  closeMainWindow,
+  showFloatingWindow,
+  closeFloatingWindow,
+  setAlwaysOnTop,
+  isAlwaysOnTop,
+  quitApp,
+  getRuntimeConfig,
+  getRuntimeConfigStr
+} from '@renderer/platform/desktop'
 
 export {
   getAppConfig,
@@ -87,24 +103,8 @@ export function listenIpc<T>(channel: string, handler: EventHandler<T>): Promise
 }
 
 async function invoke<T>(channel: string, ...args: unknown[]): Promise<T> {
-  if (args.length === 0) {
-    return invokeIpc<T>(channel)
-  }
-
-  if (args.length === 1 && isPlainObject(args[0])) {
-    return invokeIpc<T>(channel, args[0])
-  }
-
-  throw new Error(`Tauri command '${channel}' requires a migrated named argument object`)
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    return false
-  }
-
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
+  void args
+  throw new Error(`Feature '${channel}' is not available in this build`)
 }
 
 // IPC API 类型定义
@@ -268,8 +268,6 @@ export const {
   getFileStr,
   setFileStr,
   convertMrsRuleset,
-  getRuntimeConfig,
-  getRuntimeConfigStr,
   getRuleStr,
   setRuleStr,
   getFilePath,
@@ -277,7 +275,6 @@ export const {
   readImageFileDataURL,
   openFile,
   // Core
-  restartCore,
   mihomoHotReloadConfig,
   startMonitor,
   quitWithoutCore,
@@ -287,12 +284,10 @@ export const {
   showErrorDialog,
   openUWPTool,
   getInterfaces,
-  setNativeTheme,
   copyEnv,
   // Update
   checkUpdate,
   downloadAndInstallUpdate,
-  getVersion,
   fetchMihomoTags,
   installSpecificMihomoCore,
   clearMihomoVersionCache,
@@ -325,14 +320,7 @@ export const {
   closeTrayIcon,
   updateTrayIcon,
   // Window
-  showMainWindow,
-  closeMainWindow,
-  triggerMainWindow,
-  showFloatingWindow,
-  closeFloatingWindow,
   showContextMenu,
-  setAlwaysOnTop,
-  isAlwaysOnTop,
   openDevTools,
   createHeapSnapshot,
   // Shortcut
@@ -344,12 +332,10 @@ export const {
   fetchIPInfo,
   measureLatency,
   getImageDataURL,
-  relaunchApp,
-  quitApp
+  relaunchApp
 } = ipc
 
 // platform 需要重命名导出
-export const getPlatform = ipc.platform
 
 // 需要特殊处理的函数
 
@@ -358,6 +344,10 @@ let applyThemeRunning = false
 let pendingTheme: string | null = null
 
 export async function applyTheme(theme: string): Promise<void> {
+  if (!theme || theme === 'default.css') {
+    document.getElementById('custom-theme')?.remove()
+    return
+  }
   if (applyThemeRunning) {
     pendingTheme = theme
     return

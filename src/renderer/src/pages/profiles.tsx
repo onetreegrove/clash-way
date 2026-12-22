@@ -11,8 +11,9 @@ import { toast } from '@renderer/components/base/toast'
 import ProfileItem from '@renderer/components/profiles/profile-item'
 import EditInfoModal from '@renderer/components/profiles/edit-info-modal'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
-import { getFilePath, readTextFile } from '@renderer/utils/ipc'
+import { ProfileFileInput, readProfileFile } from '@renderer/components/profiles/profile-file-input'
 import { useEffect, useRef, useState } from 'react'
+import { useDraftState } from '@renderer/hooks/use-draft-state'
 import {
   DndContext,
   closestCenter,
@@ -36,12 +37,13 @@ const Profiles: React.FC = () => {
     changeCurrentProfile,
     mutateProfileConfig
   } = useProfileConfig()
-  const { current, items = [] } = profileConfig || {}
-  const [sortedItems, setSortedItems] = useState(items)
+  const { current, items } = profileConfig || {}
+  const [sortedItems, setSortedItems] = useDraftState(items, (value) => value ?? [])
   const [openInfoImport, setOpenInfoImport] = useState(false)
   const [fileOver, setFileOver] = useState(false)
   const sensors = useSensors(useSensor(PointerSensor))
   const pageRef = useRef<HTMLDivElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
 
   const onDragEnd = async (event: DragEndEvent): Promise<void> => {
     const { active, over } = event
@@ -59,10 +61,12 @@ const Profiles: React.FC = () => {
   }
 
   const addProfileItemRef = useRef(addProfileItem)
-  addProfileItemRef.current = addProfileItem
 
   const tRef = useRef(t)
-  tRef.current = t
+  useEffect(() => {
+    addProfileItemRef.current = addProfileItem
+    tRef.current = t
+  }, [addProfileItem, t])
 
   useEffect(() => {
     const element = pageRef.current
@@ -83,11 +87,11 @@ const Profiles: React.FC = () => {
     const handleDrop = async (event: DragEvent): Promise<void> => {
       event.preventDefault()
       event.stopPropagation()
-      if (event.dataTransfer?.files) {
+      if (event.dataTransfer?.files.length) {
         const file = event.dataTransfer.files[0]
         if (file.name.endsWith('.yml') || file.name.endsWith('.yaml')) {
           try {
-            const content = await file.text()
+            const { content } = await readProfileFile(file)
             await addProfileItemRef.current({ name: file.name, type: 'local', file: content })
           } catch (e) {
             toast.error(String(e))
@@ -110,21 +114,21 @@ const Profiles: React.FC = () => {
     }
   }, [])
 
-  useEffect(() => {
-    setSortedItems(items)
-  }, [items])
-
   return (
     <BasePage ref={pageRef} title={t('profiles.title')}>
+      <ProfileFileInput
+        ref={fileInput}
+        onImport={({ name, content }) => addProfileItem({ name, type: 'local', file: content })}
+      />
       {openInfoImport && (
         <EditInfoModal
           mode="import"
           item={{
             id: '',
             name: '',
-            type: 'local',
+            type: 'remote',
             override: [],
-            file: ''
+            interval: 60
           }}
           addProfileItem={addProfileItem}
           onClose={() => setOpenInfoImport(false)}
@@ -142,16 +146,7 @@ const Profiles: React.FC = () => {
               <DropdownMenu
                 onAction={async (key) => {
                   if (key === 'open') {
-                    try {
-                      const files = await getFilePath(['yml', 'yaml'])
-                      if (files?.length) {
-                        const content = await readTextFile(files[0])
-                        const fileName = files[0].split('/').pop()?.split('\\').pop()
-                        await addProfileItem({ name: fileName, type: 'local', file: content })
-                      }
-                    } catch (e) {
-                      toast.error(String(e))
-                    }
+                    fileInput.current?.click()
                   } else if (key === 'new') {
                     await addProfileItem({
                       name: t('profiles.newProfile'),
@@ -172,6 +167,21 @@ const Profiles: React.FC = () => {
         </div>
         <Divider />
       </div>
+      {sortedItems.length === 0 && (
+        <div className="flex flex-col items-center gap-4 py-12">
+          <p className="text-foreground-500">{t('sider.cards.emptyProfile')}</p>
+          <Button
+            color="primary"
+            startContent={<FaPlus />}
+            onPress={() => fileInput.current?.click()}
+          >
+            {t('profiles.open')}
+          </Button>
+          <Button variant="flat" onPress={() => setOpenInfoImport(true)}>
+            {t('profiles.import')}
+          </Button>
+        </div>
+      )}
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <div
           className={`${fileOver ? 'blur-sm' : ''} grid sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 m-2`}

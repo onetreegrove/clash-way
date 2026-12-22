@@ -536,6 +536,21 @@ const RuleListItem = memo(RuleListItemBase, (prevProps, nextProps) => {
 
 RuleListItem.displayName = 'RuleListItem'
 
+function updateRuleIndices(prev: Set<number>, index1: number, index2: number): Set<number> {
+  return new Set(
+    Array.from(prev, (index) => (index === index1 ? index2 : index === index2 ? index1 : index))
+  )
+}
+
+function convertRuleToString(rule: RuleItem): string {
+  const parts = [rule.type]
+  if (rule.payload) parts.push(rule.payload)
+  if (rule.proxy) parts.push(rule.proxy)
+  if (rule.additionalParams?.length) parts.push(...rule.additionalParams)
+  if (rule.offset !== undefined && rule.offset > 0) parts.unshift(rule.offset.toString())
+  return parts.join(',')
+}
+
 const EditRulesModal: React.FC<Props> = (props) => {
   const { id, onClose } = props
   const [rules, setRules] = useState<RuleItem[]>([])
@@ -1167,37 +1182,6 @@ const EditRulesModal: React.FC<Props> = (props) => {
     },
     [rules, prependRules, appendRules]
   )
-
-  // 更新规则索引
-  const updateRuleIndices = (prev: Set<number>, index1: number, index2: number): Set<number> => {
-    const newSet = new Set<number>()
-    prev.forEach((idx) => {
-      if (idx === index1) {
-        newSet.add(index2)
-      } else if (idx === index2) {
-        newSet.add(index1)
-      } else {
-        newSet.add(idx)
-      }
-    })
-    return newSet
-  }
-
-  // 规则转字符串
-  const convertRuleToString = (rule: RuleItem): string => {
-    const parts = [rule.type]
-    if (rule.payload) parts.push(rule.payload)
-    if (rule.proxy) parts.push(rule.proxy)
-    if (rule.additionalParams && rule.additionalParams.length > 0) {
-      parts.push(...rule.additionalParams)
-    }
-
-    if (rule.offset !== undefined && rule.offset > 0) {
-      parts.unshift(rule.offset.toString())
-    }
-
-    return parts.join(',')
-  }
 
   return (
     <Modal

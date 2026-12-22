@@ -1,4 +1,4 @@
-import { getPlatform, getVersion } from './ipc'
+import { getAppInfo, type AppInfo } from '@renderer/platform/app-info'
 // const originError = console.error
 // const originWarn = console.warn
 // console.error = function (...args: any[]): void {
@@ -14,10 +14,14 @@ import { getPlatform, getVersion } from './ipc'
 //   originWarn.call(console, args)
 // }
 
-export let platform: NodeJS.Platform
-export let version: string
+export let platform: NodeJS.Platform = 'darwin'
+export let version = ''
+
+export function applyAppInfo(info: AppInfo): void {
+  platform = info.platform
+  version = info.version
+}
 
 export async function init(): Promise<void> {
-  platform = await getPlatform()
-  version = await getVersion()
+  applyAppInfo(await getAppInfo())
 }

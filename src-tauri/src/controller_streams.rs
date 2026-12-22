@@ -341,9 +341,13 @@ mod tests {
         },
     };
 
+    type RecordedRequests = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+    // Tungstenite fixes the callback error type to an HTTP response.
+    #[allow(clippy::result_large_err)]
     async fn accept_websocket<S>(
         stream: S,
-        requests: Arc<Mutex<Vec<(String, Option<String>)>>>,
+        requests: RecordedRequests,
     ) -> Result<tokio_tungstenite::WebSocketStream<S>, tokio_tungstenite::tungstenite::Error>
     where
         S: AsyncRead + AsyncWrite + Unpin,
@@ -364,6 +368,7 @@ mod tests {
         .await
     }
 
+    #[allow(clippy::result_large_err)]
     fn accept_websocket_without_headers(
         _: &WebSocketRequest,
         response: WebSocketResponse,

@@ -3,6 +3,7 @@ mod config;
 mod controller;
 mod controller_streams;
 mod core;
+mod desktop;
 mod exit;
 mod migration;
 #[cfg(target_os = "macos")]
@@ -43,7 +44,7 @@ pub fn run_internal_mode() -> Option<i32> {
         eprintln!("{error}");
         return Some(1);
     }
-    let Some(mode) = mode else { return None };
+    let mode = mode?;
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -90,10 +91,21 @@ pub fn run() {
             sys::get_system_proxy_state,
             sys::get_pac_port,
             app_info::get_app_info,
+            desktop::set_native_theme,
+            desktop::show_main_window,
+            desktop::close_main_window,
+            desktop::show_floating_window,
+            desktop::close_floating_window,
+            desktop::set_always_on_top,
+            desktop::is_always_on_top,
+            desktop::quit_app,
+            desktop::get_runtime_config,
+            desktop::get_runtime_config_str,
             core::get_core_state,
             core::start_core,
             core::stop_core,
             core::restart_core,
+            core::set_outbound_mode,
             controller::mihomo_version,
             controller::mihomo_groups,
             controller::mihomo_rules,
@@ -115,6 +127,7 @@ pub fn run() {
             profiles::get_profile_str,
             profiles::set_profile_str,
             profiles::add_profile_item,
+            profiles::refresh_profile_item,
             profiles::update_profile_item,
             profiles::remove_profile_item,
             profiles::change_current_profile,
@@ -123,13 +136,13 @@ pub fn run() {
             migration::get_legacy_migration_state,
             migration::discover_legacy_data,
             migration::run_legacy_migration,
+            migration::skip_legacy_migration,
             tun::commands::get_tun_state,
             tun::commands::authorize_tun_session,
             tun::commands::set_tun_enabled,
             tun::commands::apply_tun_settings,
             tun::commands::recover_tun_on_webview_ready
         ])
-        // Core and PAC startup require validated persistent configuration and are enabled in later domains.
         .setup(move |app| {
             let app_data_dir = app.path().app_data_dir()?;
             let migration_state = migration::LegacyMigrationState::new(
@@ -176,7 +189,6 @@ pub fn run() {
             sys::setup_floating_window(app.handle());
 
             let proxy = app.state::<sys::SystemProxyState>();
-            proxy.start_restore_task(app.handle().clone());
             proxy.start_reconcile_loop(app.handle().clone());
             #[cfg(target_os = "macos")]
             power::start_power_notifications(app.handle().clone());
@@ -188,6 +200,16 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| match event {
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } if label == "main" => {
+                api.prevent_close();
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             tauri::RunEvent::Resumed => {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -196,6 +218,10 @@ pub fn run() {
             }
             tauri::RunEvent::ExitRequested { api, code, .. } => {
                 let coordinator = app.state::<exit::ExitCoordinator>();
+                // app.exit() raises a second ExitRequested after cleanup.
+                if coordinator.cleanup_finished() {
+                    return;
+                }
                 api.prevent_exit();
                 if let Some(cleanup) = coordinator.start(app) {
                     let app = app.clone();

@@ -254,7 +254,7 @@ where
 
 struct ReconcileTask {
     shutdown: oneshot::Sender<()>,
-    task: JoinHandle<()>,
+    task: tauri::async_runtime::JoinHandle<()>,
 }
 
 pub struct SystemProxyState {
@@ -552,10 +552,11 @@ impl SystemProxyState {
         match config.mode {
             ProxyMode::Manual => {
                 for service in &config.services {
+                    // All three networksetup endpoint setters also enable the proxy.
                     for target in ["webproxy", "securewebproxy", "socksfirewallproxy"] {
                         let before = self.read_manual(service, target).await?;
                         let configured = ProxyEndpoint {
-                            enabled: before.enabled,
+                            enabled: true,
                             host: config.host.clone(),
                             port: config.port,
                         };
@@ -566,17 +567,6 @@ impl SystemProxyState {
                             target: target.into(),
                             before: before.clone(),
                             after: configured.clone(),
-                        });
-                        let enabled = ProxyEndpoint {
-                            enabled: true,
-                            ..configured.clone()
-                        };
-                        self.write_manual_enabled(service, target, true).await?;
-                        journal.push(Mutation::Manual {
-                            service: service.clone(),
-                            target: target.into(),
-                            before: configured,
-                            after: enabled,
                         });
                     }
                     let before = self.read_bypass(service).await?;
@@ -596,7 +586,7 @@ impl SystemProxyState {
                 for service in &config.services {
                     let before = self.read_auto(service).await?;
                     let configured = AutoProxyEndpoint {
-                        enabled: before.enabled,
+                        enabled: true,
                         url: pac_url.clone(),
                     };
                     self.write_auto_url(service, pac_url).await?;
@@ -605,16 +595,7 @@ impl SystemProxyState {
                         before: before.clone(),
                         after: configured.clone(),
                     });
-                    let enabled = AutoProxyEndpoint {
-                        enabled: true,
-                        ..configured.clone()
-                    };
                     self.write_auto_enabled(service, true).await?;
-                    journal.push(Mutation::Auto {
-                        service: service.clone(),
-                        before: configured,
-                        after: enabled,
-                    });
                 }
             }
         }
@@ -660,10 +641,19 @@ impl SystemProxyState {
                 if current != *after {
                     return Ok(None);
                 }
-                if current.host != before.host || current.port != before.port {
-                    self.write_manual_endpoint(service, target, before).await?;
+                // networksetup enables the proxy when writing an endpoint. An unset
+                // endpoint cannot be written as an empty host and port 0.
+                let mut restored = before.clone();
+                let changed = current.host != before.host || current.port != before.port;
+                if changed {
+                    if !before.enabled && (before.host.is_empty() || before.port == 0) {
+                        restored.host.clone_from(&current.host);
+                        restored.port = current.port;
+                    } else {
+                        self.write_manual_endpoint(service, target, before).await?;
+                    }
                 }
-                if current.enabled != before.enabled {
+                if current.enabled != before.enabled || (changed && !before.enabled) {
                     self.write_manual_enabled(service, target, before.enabled)
                         .await?;
                 }
@@ -671,7 +661,7 @@ impl SystemProxyState {
                     service: service.clone(),
                     target: target.clone(),
                     before: after.clone(),
-                    after: before.clone(),
+                    after: restored,
                 }))
             }
             Mutation::Auto {
@@ -683,16 +673,22 @@ impl SystemProxyState {
                 if current != *after {
                     return Ok(None);
                 }
-                if current.url != before.url {
-                    self.write_auto_url(service, &before.url).await?;
+                let mut restored = before.clone();
+                let changed = current.url != before.url;
+                if changed {
+                    if !before.enabled && matches!(before.url.as_str(), "" | "(null)") {
+                        restored.url.clone_from(&current.url);
+                    } else {
+                        self.write_auto_url(service, &before.url).await?;
+                    }
                 }
-                if current.enabled != before.enabled {
+                if current.enabled != before.enabled || (changed && !before.enabled) {
                     self.write_auto_enabled(service, before.enabled).await?;
                 }
                 Ok(Some(Mutation::Auto {
                     service: service.clone(),
                     before: after.clone(),
-                    after: before.clone(),
+                    after: restored,
                 }))
             }
             Mutation::Bypass {
@@ -932,7 +928,7 @@ impl SystemProxyState {
             return;
         }
         let (shutdown, mut shutdown_rx) = oneshot::channel();
-        let task = tokio::spawn(async move {
+        let task = tauri::async_runtime::spawn(async move {
             let mut ticker = interval(Duration::from_secs(30));
             ticker.tick().await;
             loop {
@@ -983,7 +979,9 @@ impl SystemProxyState {
             return;
         }
         *current = Some(tokio::spawn(async move {
-            restore_system_proxy(app).await;
+            let profiles = app.state::<crate::profiles::ProfileState>();
+            let _lock = profiles.lock_mutations().await;
+            restore_system_proxy(app.clone()).await;
         }));
     }
 
@@ -1006,6 +1004,10 @@ impl SystemProxyState {
         self.begin_shutdown();
         self.wait_for_restore_task().await;
         self.stop_reconcile_loop().await;
+        self.release_owned().await
+    }
+
+    async fn release_owned(&self) -> Result<SystemProxySnapshot, SystemProxyError> {
         let _transition = self.transition_lock.lock().await;
         let previous = self.applied.lock().await.clone();
         let Some(previous) = previous else {
@@ -1014,6 +1016,11 @@ impl SystemProxyState {
         };
         let cleanup = self.rollback_journal(&previous.ownership, None).await;
         self.pac.stop().await;
+        if cleanup.is_err() {
+            if let Some(applied) = self.applied.lock().await.as_mut() {
+                applied.committed = false;
+            }
+        }
         match cleanup {
             Err(message) => Err(self
                 .transition_error(
@@ -1244,6 +1251,18 @@ async fn apply_requested(
     requested: SystemProxyConfig,
 ) -> Result<SystemProxySnapshot, SystemProxyError> {
     let port = if requested.enable {
+        if !app
+            .state::<crate::core::CoreState>()
+            .is_running()
+            .await
+            .unwrap_or(false)
+        {
+            let error = SystemProxyError::simple(
+                "coreNotRunning",
+                "start the core before enabling the system proxy",
+            );
+            return Err(emit_proxy_error(app, proxy, error).await);
+        }
         match mixed_port(config) {
             Ok(port) => port,
             Err(message) => {
@@ -1283,6 +1302,8 @@ pub async fn apply_system_proxy(
     config: State<'_, ConfigState>,
     settings: SystemProxyConfig,
 ) -> Result<SystemProxySnapshot, SystemProxyError> {
+    let profiles = app.state::<crate::profiles::ProfileState>();
+    let _lock = profiles.lock_mutations().await;
     apply_requested(&app, &proxy, &config, settings).await
 }
 
@@ -1293,6 +1314,8 @@ pub async fn trigger_system_proxy(
     config: State<'_, ConfigState>,
     enable: bool,
 ) -> Result<SystemProxySnapshot, SystemProxyError> {
+    let profiles = app.state::<crate::profiles::ProfileState>();
+    let _lock = profiles.lock_mutations().await;
     let mut settings = match stored_proxy_config(&config) {
         Ok(settings) => settings,
         Err(message) => {
@@ -1302,6 +1325,18 @@ pub async fn trigger_system_proxy(
     };
     settings.enable = enable;
     apply_requested(&app, &proxy, &config, settings).await
+}
+
+// The caller holds the profile lifecycle lock, also used by proxy activation.
+pub(crate) async fn disable_system_proxy_before_stop(app: &AppHandle) -> Result<(), String> {
+    let config = app.state::<ConfigState>();
+    let proxy = app.state::<SystemProxyState>();
+    let mut settings = stored_proxy_config(&config)?;
+    settings.enable = false;
+    apply_requested(app, &proxy, &config, settings)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.message)
 }
 
 #[tauri::command]
@@ -1377,10 +1412,35 @@ pub async fn shutdown_system_proxy(app: AppHandle) {
     }
 }
 
+// A dead listener must never be reinstated by a configuration write rollback.
+// Keep the user's intent on disk, but relinquish only this session's changes.
+pub(crate) async fn release_after_core_exit(app: &AppHandle) -> Result<(), SystemProxyError> {
+    let proxy = app.state::<SystemProxyState>();
+    let snapshot = proxy.snapshot().await;
+    if !snapshot.enabled && !snapshot.recovering {
+        return Ok(());
+    }
+    match proxy.release_owned().await {
+        Ok(snapshot) => {
+            let _ = app.emit("system-proxy://state-changed", snapshot);
+            Ok(())
+        }
+        Err(error) => Err(emit_proxy_error(app, &proxy, error).await),
+    }
+}
+
+// Called under the profile lifecycle lock, after the core health check.
 pub async fn restore_system_proxy(app: AppHandle) {
     let config = app.state::<ConfigState>();
     let proxy = app.state::<SystemProxyState>();
-    if proxy.is_closing() {
+    if proxy.is_closing()
+        || proxy.snapshot().await.enabled
+        || !app
+            .state::<crate::core::CoreState>()
+            .is_running()
+            .await
+            .unwrap_or(false)
+    {
         return;
     }
     let (app_config, startup_revision) = match config.app_config_with_revision() {
@@ -1414,7 +1474,7 @@ pub async fn restore_system_proxy(app: AppHandle) {
     };
     if let Err(error) = apply_requested(&app, &proxy, &config, settings).await {
         log::error!("failed to restore system proxy at startup: {error}");
-        if !proxy.is_closing() {
+        if !proxy.is_closing() && error.code != "coreNotRunning" {
             clear_startup_proxy_state(&app, &config, &proxy, startup_revision).await;
         }
     }
@@ -1585,6 +1645,7 @@ mod tests {
                             .manual
                             .entry((args[1].clone(), target))
                             .or_default();
+                        proxy.enabled = true;
                         proxy.host = args[2].clone();
                         proxy.port = args[3].parse().unwrap();
                         String::new()
@@ -1622,7 +1683,9 @@ mod tests {
                             format!("There aren't any bypass domains set on {}.\n", args[1])
                         }),
                     "-setautoproxyurl" => {
-                        state.auto.entry(args[1].clone()).or_default().url = args[2].clone();
+                        let auto = state.auto.entry(args[1].clone()).or_default();
+                        auto.enabled = true;
+                        auto.url = args[2].clone();
                         String::new()
                     }
                     "-getautoproxyurl" => {
@@ -1724,6 +1787,25 @@ mod tests {
         );
     }
     #[tokio::test]
+    async fn crash_cleanup_releases_manual_and_pac_without_closing_the_session() {
+        let runner = FakeRunner::with_services(&["Wi-Fi"]);
+        let proxy = SystemProxyState::with_runner(runner.clone());
+        for mode in ["manual", "auto", "manual"] {
+            let (active, _) = proxy
+                .apply_and_persist(settings(mode), 7890, || Ok(json!({})))
+                .await
+                .unwrap();
+            assert!(active.enabled);
+            let released = proxy.release_owned().await.unwrap();
+            assert!(!released.enabled && !released.recovering && released.pac_port.is_none());
+            assert!(!proxy.is_closing());
+            let state = runner.state.lock().unwrap();
+            assert!(state.manual.values().all(|entry| !entry.enabled));
+            assert!(state.auto.values().all(|entry| !entry.enabled));
+        }
+    }
+
+    #[tokio::test]
     async fn manual_mode_sets_http_https_socks_and_bypass_on_every_service() {
         let runner = FakeRunner::with_services(&["Wi-Fi", "USB LAN"]);
         let proxy = SystemProxyState::with_runner(runner.clone());
@@ -1763,13 +1845,14 @@ mod tests {
             .await
             .unwrap();
         assert!(body.contains("127.0.0.1:7890"));
-        let state = runner.state.lock().unwrap();
-        assert!(state.auto.values().all(|proxy| proxy.enabled));
-        assert!(state
-            .auto
-            .values()
-            .all(|proxy| proxy.url == format!("http://127.0.0.1:{pac_port}/pac")));
-        drop(state);
+        {
+            let state = runner.state.lock().unwrap();
+            assert!(state.auto.values().all(|proxy| proxy.enabled));
+            assert!(state
+                .auto
+                .values()
+                .all(|proxy| proxy.url == format!("http://127.0.0.1:{pac_port}/pac")));
+        }
         proxy.pac.stop().await;
     }
 
@@ -1916,9 +1999,10 @@ mod tests {
         assert_eq!(error.rollback_status, RollbackStatus::Succeeded);
         assert!(!persisted.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(proxy.snapshot().await.mode.as_deref(), Some("manual"));
-        let state = runner.state.lock().unwrap();
-        assert!(state.manual.values().all(|proxy| proxy.enabled));
-        drop(state);
+        {
+            let state = runner.state.lock().unwrap();
+            assert!(state.manual.values().all(|proxy| proxy.enabled));
+        }
         proxy.pac.stop().await;
     }
 

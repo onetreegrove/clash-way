@@ -1,5 +1,3 @@
-/* global IAppConfig, IMihomoConfig, IProfileConfig, IOverrideConfig */
-
 import { invokeCommand } from '@renderer/platform/tauri'
 
 export function getAppConfig(): Promise<IAppConfig> {

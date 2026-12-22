@@ -84,6 +84,8 @@ const TrafficPage: React.FC = () => {
   }, [activeView, timeRange])
 
   useEffect(() => {
+    // Synchronize the external history store and reset the selection on filter changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     load()
   }, [load])
 

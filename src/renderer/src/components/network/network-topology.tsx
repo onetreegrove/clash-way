@@ -259,8 +259,9 @@ const NetworkTopologyCard: React.FC = () => {
   const [connections, setConnections] = useState<IMihomoConnectionDetail[]>([])
   const [isPaused, setIsPaused] = useState(false)
   const isPausedRef = useRef(isPaused)
-  isPausedRef.current = isPaused
-  const frozenRef = useRef<IMihomoConnectionDetail[] | null>(null)
+  useEffect(() => {
+    isPausedRef.current = isPaused
+  }, [isPaused])
   const [collapsedNodes, setCollapsedNodes] = useState<Set<string>>(new Set())
 
   // IPC listener
@@ -268,7 +269,6 @@ const NetworkTopologyCard: React.FC = () => {
     const handler = (info: IMihomoConnectionsInfo | null): void => {
       if (!shouldApplyPausableMihomoPayload(info, isPausedRef.current)) return
       if (info === null) {
-        frozenRef.current = null
         setConnections([])
         return
       }
@@ -277,7 +277,7 @@ const NetworkTopologyCard: React.FC = () => {
     return manageListenerRegistration(listenMihomoConnections(handler), 'mihomo://connections')
   }, [])
 
-  const currentConnections = isPaused && frozenRef.current ? frozenRef.current : connections
+  const currentConnections = connections
 
   // Stats
   const stats = useMemo(() => {
@@ -308,8 +308,7 @@ const NetworkTopologyCard: React.FC = () => {
   )
 
   // Toggle collapse
-  const toggleCollapseRef = useRef<(nodeId: string, isCollapsed: boolean) => void>(() => {})
-  toggleCollapseRef.current = useCallback((nodeId: string, isCurrentlyCollapsed: boolean) => {
+  const toggleCollapse = useCallback((nodeId: string, isCurrentlyCollapsed: boolean) => {
     const expandedKey = `expanded-${nodeId}`
     setCollapsedNodes((prev) => {
       const next = new Set(prev)
@@ -468,7 +467,7 @@ const NetworkTopologyCard: React.FC = () => {
           (d.data.children && d.data.children.length > 0) ||
           (d.data._children && d.data._children.length > 0)
         if (hasChildren) {
-          toggleCollapseRef.current(d.data.id, d.data.collapsed ?? false)
+          toggleCollapse(d.data.id, d.data.collapsed ?? false)
         }
       })
 
@@ -527,7 +526,7 @@ const NetworkTopologyCard: React.FC = () => {
       .text(
         (d) => `${d.data.name}\n${d.data.connections} connections\n${calcTraffic(d.data.traffic)}`
       )
-  }, [hierarchyData, resolvedTheme])
+  }, [hierarchyData, resolvedTheme, toggleCollapse])
 
   // ResizeObserver
   useEffect(() => {
@@ -545,13 +544,9 @@ const NetworkTopologyCard: React.FC = () => {
   }, [])
 
   const togglePause = useCallback(() => {
-    if (isPaused) {
-      frozenRef.current = null
-    } else {
-      frozenRef.current = [...connections]
-    }
+    isPausedRef.current = !isPaused
     setIsPaused((p) => !p)
-  }, [isPaused, connections])
+  }, [isPaused])
 
   return (
     <div className="rounded-xl border border-foreground/10 bg-content1 p-4 shadow-sm">

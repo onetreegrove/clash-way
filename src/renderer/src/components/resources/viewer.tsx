@@ -6,11 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { BaseEditor } from '../base/base-editor'
 type Language = 'yaml' | 'javascript' | 'css' | 'json' | 'text'
 
-function getProviderPayload(
-  value: unknown,
-  providerType: string,
-  providerName: string
-): unknown {
+function getProviderPayload(value: unknown, providerType: string, providerName: string): unknown {
   if (!value || typeof value !== 'object') throw new Error('Invalid provider configuration')
 
   const providers = (value as Record<string, unknown>)[providerType]

@@ -874,6 +874,8 @@ pub(crate) fn advance_revision(
     let error = (!failures.is_empty()).then(|| failures.join("; "));
     (revision, error)
 }
+// Keep independently owned process and transport handles explicit at this boundary.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn drive_active_lease(
     args: &SupervisorArgs,
     control: &mut BufReader<UnixStream>,
@@ -909,7 +911,7 @@ pub(crate) async fn drive_active_lease(
                     };
                     match apply_root_reload(
                         args, &config, revision + 1, controller,
-                        &private_socket, &FixedRootValidator, &reloader,
+                        private_socket, &FixedRootValidator, &reloader,
                     ).await {
                         Ok(activated) => {
                             let (actual_revision, post_commit_error) =
@@ -1356,8 +1358,10 @@ pub(crate) async fn terminate_group_and_reap(
                 .try_wait()
                 .map_err(|error| format!("failed to reap root Mihomo leader: {error}"))?;
         }
-        if status.is_some() && !process_group_exists(pgid)? {
-            return Ok(status.expect("leader was observed reaped"));
+        if let Some(status) = status {
+            if !process_group_exists(pgid)? {
+                return Ok(status);
+            }
         }
         if tokio::time::Instant::now() >= deadline {
             break;

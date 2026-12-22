@@ -24,13 +24,6 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-#[cfg(target_arch = "aarch64")]
-const TARGET_TRIPLE: &str = "aarch64-apple-darwin";
-#[cfg(target_arch = "x86_64")]
-const TARGET_TRIPLE: &str = "x86_64-apple-darwin";
-#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-const TARGET_TRIPLE: &str = "unsupported";
-
 const HEALTH_ATTEMPTS: usize = 20;
 const HEALTH_DELAY: Duration = Duration::from_millis(100);
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(2);
@@ -1552,6 +1545,17 @@ impl CoreState {
         drop(last_published);
         let _ = self.state_events.send(snapshot.clone());
         if let Some(app) = &self.app_handle {
+            match snapshot.status {
+                // The first healthy generation may arrive via webview recovery or a manual start.
+                CoreStatus::Running => app
+                    .state::<crate::sys::SystemProxyState>()
+                    .start_restore_task(app.clone()),
+                CoreStatus::RestartPending | CoreStatus::Failed => {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move { recover_after_exit(app).await });
+                }
+                _ => {}
+            }
             if let Err(error) = app.emit("mihomo://state-changed", snapshot.clone()) {
                 log::warn!("failed to emit Mihomo state change from monitor: {error}");
             }
@@ -1965,6 +1969,7 @@ impl CoreState {
         let kind = match child_kind {
             Some(CoreChildKind::Direct) => {
                 let client = reqwest::Client::builder()
+                    .no_proxy()
                     .timeout(Duration::from_secs(3))
                     .build()
                     .map_err(|error| {
@@ -2096,6 +2101,7 @@ impl CoreState {
         self.publish_resource_event(true);
         if close_connections {
             let client = match reqwest::Client::builder()
+                .no_proxy()
                 .timeout(Duration::from_secs(3))
                 .build()
             {
@@ -2179,6 +2185,7 @@ impl CoreState {
                 controller,
             } => {
                 let client = match reqwest::Client::builder()
+                    .no_proxy()
                     .timeout(Duration::from_secs(3))
                     .build()
                 {
@@ -2419,6 +2426,65 @@ impl CoreState {
     }
 }
 
+async fn recover_after_exit(app: AppHandle) {
+    let profiles = app.state::<crate::profiles::ProfileState>();
+    let _lock = profiles.lock_mutations().await;
+    let core = app.state::<CoreState>();
+    let current = core.raw_snapshot().await;
+    // A concurrent manual stop, profile rollback or successful restart supersedes this event.
+    if core.is_closing()
+        || !matches!(
+            current.status,
+            CoreStatus::RestartPending | CoreStatus::Failed
+        )
+    {
+        return;
+    }
+    let proxy = app.state::<crate::sys::SystemProxyState>();
+    let was_enabled = proxy.snapshot().await.enabled;
+    if let Err(error) = crate::sys::release_after_core_exit(&app).await {
+        log::error!("system proxy recovery failed: {error}");
+    }
+    let dns = app.state::<crate::tun::dns::DnsOwnershipState>();
+    if let Err(error) = dns.restore().await {
+        log::error!("DNS recovery failed: {error}");
+    }
+    let config = app.state::<ConfigState>();
+    let tun = app.state::<crate::tun::commands::TunCommandState>();
+    if let Ok(snapshot) = crate::tun::commands::read_tun_state_snapshot(&tun, &config, &core).await
+    {
+        let _ = app.emit("tun://state-changed", snapshot);
+    }
+    if current.status != CoreStatus::RestartPending || core.is_closing() {
+        return;
+    }
+    let result = async {
+        profiles.recover_pending_transaction(&config)?;
+        let runtime = profiles.selected_runtime_config(&config)?;
+        if tun_enabled(&runtime) {
+            return Err(
+                "TUN stopped unexpectedly. Restart manually to authorize a new session."
+                    .to_string(),
+            );
+        }
+        core.start_operation_with_runtime_config(runtime)
+            .await
+            .map(|_| ())
+    }
+    .await;
+    match result {
+        Ok(()) if was_enabled => crate::sys::restore_system_proxy(app.clone()).await,
+        Ok(()) => {}
+        Err(error) => {
+            let mut inner = core.inner.lock().await;
+            if inner.status == CoreStatus::RestartPending {
+                fail_start(&mut inner, error);
+                core.publish_state_change(core.snapshot_locked(&inner));
+            }
+        }
+    }
+}
+
 pub fn new_packaged_core_state(
     app: &AppHandle,
     data_root: PathBuf,
@@ -2428,30 +2494,12 @@ pub fn new_packaged_core_state(
         .path()
         .resource_dir()
         .map_err(|error| format!("failed to locate application resources: {error}"))?;
-    let sidecar = resolve_packaged_sidecar(&resource_dir)?;
+    let sidecar = crate::tun::paths::verified_sidecar(&resource_dir)?;
     Ok(CoreState::new(
         data_root,
         sidecar,
         Some(app.clone()),
         Some(launcher),
-    ))
-}
-
-fn resolve_packaged_sidecar(resource_dir: &Path) -> Result<PathBuf, String> {
-    let name = format!("mihomo-{TARGET_TRIPLE}");
-    let candidates = [
-        resource_dir
-            .parent()
-            .map(|contents| contents.join("MacOS").join(&name)),
-        Some(resource_dir.join("bin").join(&name)),
-    ];
-    for candidate in candidates.into_iter().flatten() {
-        if candidate.is_file() {
-            return Ok(candidate);
-        }
-    }
-    Err(format!(
-        "packaged Mihomo sidecar for {TARGET_TRIPLE} was not found in application resources"
     ))
 }
 
@@ -2517,6 +2565,7 @@ async fn validate_core_config(sidecar: &Path, config: &Path) -> Result<(), Strin
 
 async fn wait_for_health(port: u16, secret: Option<&str>) -> Result<(), String> {
     let client = reqwest::Client::builder()
+        .no_proxy()
         .timeout(Duration::from_millis(200))
         .build()
         .map_err(|error| format!("failed to create Mihomo health client: {error}"))?;
@@ -2582,7 +2631,6 @@ async fn stop_child(mut child: Child) {
         // The leader may have already exited while a descendant survived TERM.
         terminate_process_group(process_group, libc::SIGKILL);
         let _ = timeout(PROCESS_TERM_TIMEOUT, child.wait()).await;
-        return;
     }
     #[cfg(not(unix))]
     {
@@ -2813,6 +2861,66 @@ pub async fn get_core_state(state: State<'_, CoreState>) -> Result<CoreSnapshot,
     state.get_operation().await
 }
 
+async fn apply_outbound_mode(
+    config: &ConfigState,
+    profiles: &crate::profiles::ProfileState,
+    core: &CoreState,
+    mode: &str,
+    before_commit: impl FnOnce(),
+) -> Result<Value, String> {
+    if !matches!(mode, "rule" | "global" | "direct") {
+        return Err("invalid outbound mode".into());
+    }
+    let _lock = profiles.lock_mutations().await;
+    profiles.recover_pending_transaction(config)?;
+    let (previous, revision) = config.controlled_mihomo_config_with_revision()?;
+    let mut candidate = previous.clone();
+    candidate["mode"] = Value::String(mode.into());
+    let previous_runtime = profiles.selected_runtime_config_with_controlled(config, previous)?;
+    let candidate_runtime =
+        profiles.selected_runtime_config_with_controlled(config, candidate.clone())?;
+    let transaction = core
+        .begin_apply_runtime_transaction(candidate_runtime, previous_runtime)
+        .await
+        .map_err(|error| match error {
+            ApplyRuntimeBeginError::Restored { message, .. } => message,
+            ApplyRuntimeBeginError::Uncertain { message, .. } => {
+                format!("{message}; runtime recovery is uncertain")
+            }
+        })?;
+    before_commit();
+    let failure = match config.set_controlled_mihomo_config_if_revision(candidate, revision) {
+        Ok(Some((committed, _))) => {
+            core.commit_apply_runtime_transaction(transaction).await;
+            return Ok(crate::config::public_mihomo_config(committed));
+        }
+        Ok(None) => "configuration changed concurrently; retry the mode change".to_string(),
+        Err(error) => error,
+    };
+    match core.rollback_apply_runtime_transaction(transaction).await {
+        Ok(_) => Err(failure),
+        Err(error) => Err(format!(
+            "{failure}; runtime rollback failed: {}",
+            error.message
+        )),
+    }
+}
+
+#[tauri::command]
+pub async fn set_outbound_mode(
+    app: AppHandle,
+    config: State<'_, ConfigState>,
+    profiles: State<'_, crate::profiles::ProfileState>,
+    state: State<'_, CoreState>,
+    mode: String,
+) -> Result<Value, String> {
+    let committed = apply_outbound_mode(&config, &profiles, &state, &mode, || {}).await?;
+    if let Err(error) = app.emit("config://mihomo-changed", &committed) {
+        log::warn!("failed to publish committed outbound mode: {error}");
+    }
+    Ok(committed)
+}
+
 #[tauri::command]
 pub async fn start_core(
     config: State<'_, ConfigState>,
@@ -2829,9 +2937,13 @@ pub async fn start_core(
 
 #[tauri::command]
 pub async fn stop_core(
+    app: AppHandle,
+    profiles: State<'_, crate::profiles::ProfileState>,
     state: State<'_, CoreState>,
     dns: State<'_, crate::tun::dns::DnsOwnershipState>,
 ) -> Result<CoreSnapshot, String> {
+    let _lock = profiles.lock_mutations().await;
+    crate::sys::disable_system_proxy_before_stop(&app).await?;
     let snapshot = state.stop_operation().await?;
     dns.restore().await?;
     Ok(snapshot)
@@ -2874,6 +2986,71 @@ mod tests {
         assert!(!object.contains_key("controller_url"));
         assert!(!snapshot.to_string().contains("127.0.0.1:7890"));
         assert!(!snapshot.to_string().contains("private-secret"));
+    }
+
+    #[tokio::test]
+    async fn mode_change_commits_config_and_stopped_runtime_together() {
+        let _guard = fake_core_test_lock().lock().await;
+        let directory = tempfile::tempdir().unwrap();
+        let sidecar = directory.path().join("validator");
+        fake_core(&sidecar, false);
+        let config = ConfigState::new(directory.path().to_path_buf());
+        let profiles = crate::profiles::ProfileState::new(directory.path().to_path_buf());
+        let core = CoreState::for_test(directory.path().join("runtime"), sidecar);
+        let result = apply_outbound_mode(&config, &profiles, &core, "global", || {})
+            .await
+            .unwrap();
+        assert_eq!(result["mode"], "global");
+        assert!(result.get("secret").is_none());
+        assert_eq!(config.controlled_mihomo_config().unwrap()["mode"], "global");
+        assert_eq!(core.runtime_config().unwrap()["mode"], "global");
+        assert!(!core.is_running().await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn mode_conflict_restores_runtime_and_preserves_concurrent_settings() {
+        let _guard = fake_core_test_lock().lock().await;
+        let directory = tempfile::tempdir().unwrap();
+        let sidecar = directory.path().join("validator");
+        fake_core(&sidecar, false);
+        let config = ConfigState::new(directory.path().to_path_buf());
+        config
+            .patch_controlled_mihomo_config(serde_json::json!({"mode": "rule"}))
+            .unwrap();
+        let profiles = crate::profiles::ProfileState::new(directory.path().to_path_buf());
+        let core = CoreState::for_test(directory.path().join("runtime"), sidecar);
+        let runtime = core.runtime_config_path();
+        fs::create_dir_all(runtime.parent().unwrap()).unwrap();
+        fs::write(&runtime, "mode: rule\n").unwrap();
+        let error = apply_outbound_mode(&config, &profiles, &core, "global", || {
+            config
+                .patch_controlled_mihomo_config(serde_json::json!({"log-level": "debug"}))
+                .unwrap();
+        })
+        .await
+        .unwrap_err();
+        assert!(error.contains("concurrently"));
+        let stored = config.controlled_mihomo_config().unwrap();
+        assert_eq!(stored["mode"], "rule");
+        assert_eq!(stored["log-level"], "debug");
+        assert_eq!(core.runtime_config().unwrap()["mode"], "rule");
+    }
+
+    #[tokio::test]
+    async fn rejected_mode_does_not_write_configuration() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = ConfigState::new(directory.path().to_path_buf());
+        let profiles = crate::profiles::ProfileState::new(directory.path().to_path_buf());
+        let core = CoreState::for_test(
+            directory.path().join("runtime"),
+            directory.path().join("missing"),
+        );
+        assert!(
+            apply_outbound_mode(&config, &profiles, &core, "invalid", || {})
+                .await
+                .is_err()
+        );
+        assert!(!directory.path().join("config/mihomo.yaml").exists());
     }
 
     fn fake_core(path: &Path, exits_after_first_health_check: bool) {
@@ -3538,19 +3715,16 @@ PY
     }
 
     #[test]
-    fn resolves_only_the_architecture_specific_packaged_sidecar() {
-        let directory = tempfile::tempdir().unwrap();
-        let resources = directory.path().join("Resources");
-        let macos = directory.path().join("MacOS");
-        fs::create_dir_all(&resources).unwrap();
+    fn rejects_untrusted_binary_even_with_expected_bundle_name() {
+        let dir = tempfile::tempdir_in("/private/tmp").unwrap();
+        let macos = dir.path().join("MacOS");
         fs::create_dir_all(&macos).unwrap();
-        fs::write(macos.join("mihomo"), "generic sidecar").unwrap();
-
-        assert!(resolve_packaged_sidecar(&resources).is_err());
-
-        let expected = macos.join(format!("mihomo-{TARGET_TRIPLE}"));
-        fs::write(&expected, "architecture sidecar").unwrap();
-        assert_eq!(resolve_packaged_sidecar(&resources).unwrap(), expected);
+        fake_core(&macos.join("mihomo"), false);
+        assert!(
+            crate::tun::paths::verified_sidecar(&dir.path().join("Resources"))
+                .unwrap_err()
+                .contains("SHA-256")
+        );
     }
 
     #[tokio::test]
@@ -3562,15 +3736,13 @@ PY
         let config = ConfigState::new(directory.path().join("source"));
         let state = CoreState::for_test(directory.path().join("runtime-root"), sidecar.clone());
 
-        let first = state.start(&config).await.unwrap();
+        state.start(&config).await.unwrap();
         let running = state.snapshot().await.unwrap();
-        let second = state.start(&config).await.unwrap();
+        state.start(&config).await.unwrap();
         let generated = fs::read_to_string(state.runtime_config_path()).unwrap();
         let source =
             fs::read_to_string(directory.path().join("source/config/mihomo.yaml")).unwrap();
 
-        assert_eq!(first, ());
-        assert_eq!(second, ());
         assert_eq!(running.status, CoreStatus::Running);
         assert_eq!(running.restart_count, 0);
         assert!(generated.contains("external-controller: 127.0.0.1:"));
@@ -4453,7 +4625,7 @@ PY
             .await
             .unwrap();
 
-        let payloads = launcher.payloads.lock().unwrap();
+        let payloads = launcher.payloads.lock().unwrap().clone();
         assert_eq!(payloads.len(), START_ATTEMPTS);
         let parsed = payloads
             .iter()

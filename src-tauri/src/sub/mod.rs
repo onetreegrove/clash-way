@@ -71,7 +71,7 @@ rules:
         // Verify other configuration keys are preserved
         assert_eq!(parsed.get("port").unwrap().as_i64().unwrap(), 7890);
         assert_eq!(parsed.get("socks-port").unwrap().as_i64().unwrap(), 7891);
-        assert_eq!(parsed.get("allow-lan").unwrap().as_bool().unwrap(), true);
+        assert!(parsed.get("allow-lan").unwrap().as_bool().unwrap());
         assert_eq!(parsed.get("mode").unwrap().as_str().unwrap(), "rule");
         assert_eq!(parsed.get("log-level").unwrap().as_str().unwrap(), "info");
 
