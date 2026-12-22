@@ -37,6 +37,19 @@ const MAX_UNEXPECTED_RESTARTS: u8 = 3;
 static RUNTIME_CANDIDATE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
+fn consume_failure(counter: &AtomicUsize) -> bool {
+    let order = Ordering::SeqCst;
+    let mut remaining = counter.load(order);
+    while remaining > 0 {
+        match counter.compare_exchange(remaining, remaining - 1, order, order) {
+            Ok(_) => return true,
+            Err(actual) => remaining = actual,
+        }
+    }
+    false
+}
+
+#[cfg(test)]
 struct TestPause {
     reached: Arc<tokio::sync::Barrier>,
     resume: Arc<tokio::sync::Notify>,
@@ -230,7 +243,7 @@ pub(crate) struct DelayedRestartRollbackError {
     pub(crate) message: String,
     pub(crate) uncertain: bool,
     pub(crate) lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
-    pub(crate) snapshot: CoreSnapshot,
+    pub(crate) snapshot: Box<CoreSnapshot>,
 }
 
 pub(crate) type ApplyRuntimeRollbackError = DelayedRestartRollbackError;
@@ -704,13 +717,7 @@ impl CoreState {
             }
             let health = {
                 #[cfg(test)]
-                if self
-                    .forced_health_failures
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |remaining| {
-                        remaining.checked_sub(1)
-                    })
-                    .is_ok()
-                {
+                if consume_failure(&self.forced_health_failures) {
                     Err("forced Mihomo health failure".into())
                 } else if self.skip_health_check.load(Ordering::Relaxed) {
                     Ok(())
@@ -1383,7 +1390,7 @@ impl CoreState {
                     message,
                     uncertain: true,
                     lease_failure: None,
-                    snapshot,
+                    snapshot: Box::new(snapshot),
                 })
             }
         }
@@ -1459,7 +1466,7 @@ impl CoreState {
                     ),
                     uncertain: true,
                     lease_failure,
-                    snapshot,
+                    snapshot: Box::new(snapshot),
                 })
             }
         }
@@ -1902,7 +1909,7 @@ impl CoreState {
                             message,
                             uncertain: true,
                             lease_failure: None,
-                            snapshot: rollback_state.raw_snapshot().await,
+                            snapshot: Box::new(rollback_state.raw_snapshot().await),
                         }),
                     }
                 }
@@ -1928,7 +1935,7 @@ impl CoreState {
                     message,
                     uncertain: true,
                     lease_failure: None,
-                    snapshot,
+                    snapshot: Box::new(snapshot),
                 })
             }
         }
@@ -4362,13 +4369,7 @@ PY
         fn spawn<'a>(&'a self, config: String) -> PrivilegedLaunchFuture<'a> {
             Box::pin(async move {
                 self.payloads.lock().unwrap().push(config);
-                if self
-                    .launch_failures_remaining
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
-                        remaining.checked_sub(1)
-                    })
-                    .is_ok()
-                {
+                if consume_failure(&self.launch_failures_remaining) {
                     let failure = self
                         .launch_failure
                         .lock()

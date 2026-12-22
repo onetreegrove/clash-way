@@ -46,7 +46,7 @@ pub struct ConfigStore {
     #[cfg(test)]
     fail_next_atomic_write: std::sync::atomic::AtomicBool,
     #[cfg(test)]
-    fail_scheduled_atomic_writes: AtomicU64,
+    fail_scheduled_atomic_writes: Mutex<u64>,
 }
 
 impl ConfigStore {
@@ -70,7 +70,7 @@ impl ConfigStore {
             #[cfg(test)]
             fail_next_atomic_write: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
-            fail_scheduled_atomic_writes: AtomicU64::new(0),
+            fail_scheduled_atomic_writes: Mutex::new(0),
         }
     }
 
@@ -207,14 +207,13 @@ impl ConfigStore {
             }
 
             #[cfg(test)]
-            if self
-                .fail_scheduled_atomic_writes
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |schedule| {
-                    Some(schedule >> 1)
-                })
-                .is_ok_and(|schedule| schedule & 1 == 1)
             {
-                return Err("injected scheduled atomic write failure".to_string());
+                let mut schedule = self.fail_scheduled_atomic_writes.lock().unwrap();
+                let fail = *schedule & 1 == 1;
+                *schedule >>= 1;
+                if fail {
+                    return Err("injected scheduled atomic write failure".to_string());
+                }
             }
 
             fs::rename(&temporary, destination).map_err(|error| {
@@ -244,8 +243,7 @@ impl ConfigStore {
             assert!((1..=64).contains(attempt));
             schedule | (1_u64 << (attempt - 1))
         });
-        self.fail_scheduled_atomic_writes
-            .store(schedule, Ordering::SeqCst);
+        *self.fail_scheduled_atomic_writes.lock().unwrap() = schedule;
     }
 }
 

@@ -89,7 +89,7 @@ fn parse_exact_pairs(
         return Err("invalid fixed TUN internal-mode arguments".into());
     }
     let mut values = Vec::with_capacity(expected.len());
-    for (pair, expected_name) in arguments.chunks_exact(2).zip(expected) {
+    for (pair, expected_name) in arguments.as_chunks::<2>().0.iter().zip(expected) {
         if pair[0] != *expected_name {
             return Err(format!("expected fixed TUN argument {expected_name}"));
         }

@@ -933,7 +933,7 @@ impl TunCommandState {
                         );
                         error.rollback_status = TunRollbackStatus::Failed;
                         error.uncertain = true;
-                        error.core_snapshot = Some(Box::new(rollback.snapshot));
+                        error.core_snapshot = Some(rollback.snapshot);
                         return Err(self.finish_error(config, core, error).await);
                     }
                     if attempt + 1 == MAX_CAS_ATTEMPTS {
@@ -965,7 +965,7 @@ impl TunCommandState {
                             );
                             error.rollback_status = TunRollbackStatus::Failed;
                             error.uncertain = true;
-                            error.core_snapshot = Some(Box::new(rollback.snapshot));
+                            error.core_snapshot = Some(rollback.snapshot);
                             return Err(self.finish_error(config, core, error).await);
                         }
                     }
@@ -1280,7 +1280,7 @@ impl TunCommandState {
                         );
                         error.rollback_status = TunRollbackStatus::Failed;
                         error.uncertain = true;
-                        error.core_snapshot = Some(Box::new(rollback.snapshot));
+                        error.core_snapshot = Some(rollback.snapshot);
                         return Err(self.finish_error(config, core, error).await);
                     }
                     if attempt + 1 == MAX_CAS_ATTEMPTS {
@@ -1321,7 +1321,7 @@ impl TunCommandState {
                             );
                             error.rollback_status = TunRollbackStatus::Failed;
                             error.uncertain = true;
-                            error.core_snapshot = Some(Box::new(rollback.snapshot));
+                            error.core_snapshot = Some(rollback.snapshot);
                             return Err(self.finish_error(config, core, error).await);
                         }
                     }
