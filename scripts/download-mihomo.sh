@@ -9,8 +9,8 @@ case "$(uname -m)" in
     ;;
   x86_64)
     target=x86_64-apple-darwin
-    asset=amd64
-    checksum=0487215f2a7651731d88a2a8b3af3b9089bc49b7d2eabeeb41009c3a132179ad
+    asset=amd64-compatible
+    checksum=98c752f8e5de8e50134ea2e377ea9d918980668b52628427f71fbd5c202a1eca
     ;;
   *) echo 'Unsupported macOS architecture' >&2; exit 1 ;;
 esac

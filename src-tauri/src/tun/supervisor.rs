@@ -62,7 +62,7 @@ const EXPECTED_MIHOMO_SHA256: &str =
     "909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907";
 #[cfg(target_arch = "x86_64")]
 const EXPECTED_MIHOMO_SHA256: &str =
-    "0487215f2a7651731d88a2a8b3af3b9089bc49b7d2eabeeb41009c3a132179ad";
+    "98c752f8e5de8e50134ea2e377ea9d918980668b52628427f71fbd5c202a1eca";
 
 pub(crate) async fn run(args: SupervisorArgs) -> Result<(), String> {
     if unsafe { libc::geteuid() } != 0 {

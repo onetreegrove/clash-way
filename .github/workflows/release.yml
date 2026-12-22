@@ -34,8 +34,8 @@ jobs:
             sidecar_sha256: 909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907
           - arch: x86_64
             target: x86_64-apple-darwin
-            sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-v1.18.9.gz
-            sidecar_sha256: 0487215f2a7651731d88a2a8b3af3b9089bc49b7d2eabeeb41009c3a132179ad
+            sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-compatible-v1.18.9.gz
+            sidecar_sha256: 98c752f8e5de8e50134ea2e377ea9d918980668b52628427f71fbd5c202a1eca
 
     steps:
       - name: Checkout repository
@@ -114,9 +114,8 @@ jobs:
           echo "${SIDECAR_SHA256}  ${binaries}/mihomo" | shasum -a 256 -c -
           otool -l "${binaries}/app" | grep -A3 LC_BUILD_VERSION | grep 'minos 13.0'
           plutil -lint "${tmp}/Clash Way.app/Contents/Info.plist"
-          if [ "$(uname -m)" = "${ARCH}" ] || arch -"${ARCH}" /usr/bin/true 2>/dev/null; then
-            HOME="$(mktemp -d)" "${binaries}/mihomo" -t -f "$PWD/src-tauri/src/config/default-mihomo.yaml"
-          fi
+          echo "Runner $(uname -m), target ${ARCH}"
+          HOME="$(mktemp -d)" "${binaries}/mihomo" -t -f "$PWD/src-tauri/src/config/default-mihomo.yaml"
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v4

@@ -160,7 +160,7 @@ jobs:
         run: |
           mkdir -p src-tauri/bin
           # 下载 x86_64 平台内核
-          curl -L -o src-tauri/bin/mihomo-x86_64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-v1.18.9.gz
+          curl -L -o src-tauri/bin/mihomo-x86_64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-compatible-v1.18.9.gz
           gunzip -f src-tauri/bin/mihomo-x86_64-apple-darwin.gz
           chmod +x src-tauri/bin/mihomo-x86_64-apple-darwin
 
@@ -193,7 +193,7 @@ jobs:
 运行命令：
 ```bash
 mkdir -p src-tauri/bin
-curl -L -o src-tauri/bin/mihomo-x86_64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-v1.18.9.gz
+curl -L -o src-tauri/bin/mihomo-x86_64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-compatible-v1.18.9.gz
 gunzip -f src-tauri/bin/mihomo-x86_64-apple-darwin.gz
 chmod +x src-tauri/bin/mihomo-x86_64-apple-darwin
 curl -L -o src-tauri/bin/mihomo-aarch64-apple-darwin.gz https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-arm64-v1.18.9.gz
