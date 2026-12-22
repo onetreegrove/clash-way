@@ -701,9 +701,11 @@ mod tests {
             "a stable frame sequence must reset the next retry to the minimum delay"
         );
 
+        // The final accept precedes the WebSocket handshake. Let the server
+        // finish its close frame before shutting down the client.
+        server.await.unwrap();
         let _ = shutdown_tx.send(());
         task.await.unwrap();
-        server.await.unwrap();
     }
 
     #[tokio::test]
@@ -762,9 +764,11 @@ mod tests {
             "a single short-lived frame must preserve the increased reconnect delay"
         );
 
+        // The final accept precedes the WebSocket handshake. Let the server
+        // finish its close frame before shutting down the client.
+        server.await.unwrap();
         let _ = shutdown_tx.send(());
         task.await.unwrap();
-        server.await.unwrap();
     }
 
     #[tokio::test]

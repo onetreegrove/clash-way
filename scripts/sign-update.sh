@@ -19,7 +19,4 @@ else
   pnpm tauri signer sign -f "$scratch/test.key" -p ci-test "$archive" >/dev/null
 fi
 base64 -D -i "$archive.sig" -o "$scratch/signature"
-lib="$(find "$build/deps" -name 'libminisign_verify-*.rlib' -print -quit)"
-test -n "$lib"
-rustc --edition 2021 --target "$TARGET" -O -L "dependency=$build/deps" --extern "minisign_verify=$lib" scripts/verify-update.rs -o "$scratch/check"
-"$scratch/check" "$scratch/public" "$scratch/signature" "$archive"
+cargo run --release --locked --manifest-path scripts/verify-update/Cargo.toml --target-dir "$scratch/target" -- "$scratch/public" "$scratch/signature" "$archive"

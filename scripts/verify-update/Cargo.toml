@@ -1,0 +1,12 @@
+[package]
+name = "verify-update"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "verify-update"
+path = "main.rs"
+
+[dependencies]
+minisign-verify = "=0.2.5"
