@@ -18,6 +18,94 @@ use windows_sys::Win32::System::JobObjects::{
 
 const SHA256: &str = "2e50c1c4600730af9b6c6b580e9c549b3a112b110a53a8c23be0436b6eac04f7";
 
+// Mihomo can serve /version even when another process owns the mixed port.
+// A successful TCP connect alone would accept that other process as our proxy.
+fn listener_owner(port: u16) -> Result<Option<u32>, String> {
+    use windows_sys::Win32::{
+        Foundation::ERROR_INSUFFICIENT_BUFFER,
+        NetworkManagement::IpHelper::{
+            GetExtendedTcpTable, MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
+            TCP_TABLE_OWNER_PID_LISTENER,
+        },
+        Networking::WinSock::{AF_INET, AF_INET6},
+    };
+    for family in [AF_INET, AF_INET6] {
+        let mut table = vec![0u32; 1024];
+        let mut bytes = (table.len() * size_of::<u32>()) as u32;
+        // Retry when the listener count changes between sizing and reading.
+        for _ in 0..4 {
+            // SAFETY: the DWORD-aligned buffer contains at least 'bytes' writable bytes.
+            let status = unsafe {
+                GetExtendedTcpTable(
+                    table.as_mut_ptr().cast(),
+                    &mut bytes,
+                    0,
+                    family.into(),
+                    TCP_TABLE_OWNER_PID_LISTENER,
+                    0,
+                )
+            };
+            if status == ERROR_INSUFFICIENT_BUFFER {
+                table.resize((bytes as usize).div_ceil(4), 0);
+                continue;
+            }
+            if status != 0 {
+                return Err(format!(
+                    "Cannot check TCP port {port}: {}",
+                    std::io::Error::from_raw_os_error(status as i32)
+                ));
+            }
+            let count = table[0] as usize;
+            let row_size = if family == AF_INET {
+                size_of::<MIB_TCPROW_OWNER_PID>()
+            } else {
+                size_of::<MIB_TCP6ROW_OWNER_PID>()
+            };
+            for row in table[1..].chunks_exact(row_size / 4).take(count) {
+                // SAFETY: each full row has the size of the IP Helper structure
+                // for this address family. Both contain only integer fields.
+                let (addr_matches, local_port, owner) = unsafe {
+                    if family == AF_INET {
+                        let r = row.as_ptr().cast::<MIB_TCPROW_OWNER_PID>().read_unaligned();
+                        (
+                            matches!(r.dwLocalAddr.to_ne_bytes(), [127, 0, 0, 1] | [0, 0, 0, 0]),
+                            r.dwLocalPort,
+                            r.dwOwningPid,
+                        )
+                    } else {
+                        let r = row
+                            .as_ptr()
+                            .cast::<MIB_TCP6ROW_OWNER_PID>()
+                            .read_unaligned();
+                        (r.ucLocalAddr == [0; 16], r.dwLocalPort, r.dwOwningPid)
+                    }
+                };
+                if addr_matches && u16::from_be(local_port as u16) == port {
+                    return Ok(Some(owner));
+                }
+            }
+            break;
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) async fn check_listener(pid: u32, port: u16) -> Result<(), String> {
+    // The controller may start responding just before the proxy begins listening.
+    // Retry an absent listener only. A different owner is a real conflict.
+    for attempt in 0..=20 {
+        match listener_owner(port)? {
+            Some(owner) if owner == pid => return Ok(()),
+            Some(_) => return Err(format!("Mixed port {port} is occupied by another process. Change the port or close the other application.")),
+            None if attempt < 20 => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            None => break,
+        }
+    }
+    Err(format!(
+        "Mihomo is not listening on mixed port {port}. Check the port and restart the core."
+    ))
+}
+
 fn verified_sidecar() -> Result<PathBuf, String> {
     let path = std::env::current_exe()
         .map_err(|e| e.to_string())?
@@ -110,6 +198,48 @@ mod tests {
     // also imports TaskDialogIndirect and needs Common Controls v6 at load time.
     #[link(name = "resource")]
     unsafe extern "C" {}
+
+    #[tokio::test]
+    async fn listener_must_belong_to_the_expected_process() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        check_listener(std::process::id(), port).await.unwrap();
+        let error = check_listener(0, port).await.unwrap_err();
+        assert!(error.contains(&port.to_string()));
+        assert!(error.contains("occupied"));
+    }
+
+    #[tokio::test]
+    async fn occupied_mixed_port_cannot_publish_a_running_core() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let core = CoreState::for_test(
+            root.clone(),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("bin/mihomo-x86_64-pc-windows-msvc.exe"),
+        );
+        let profiles = ProfileState::new(root.clone());
+        let config = ConfigState::new(root);
+        config
+            .patch_controlled_mihomo_config(
+                json!({"mixed-port":port,"port":0,"socks-port":0,"dns":{"enable":false}}),
+            )
+            .unwrap();
+        let err = profiles
+            .start_core_with_selected_profile(&config, &core)
+            .await
+            .unwrap_err();
+        assert!(err.contains(&port.to_string()));
+        assert!(!core.is_running().await.unwrap());
+        drop(listener);
+        profiles
+            .start_core_with_selected_profile(&config, &core)
+            .await
+            .unwrap();
+        assert!(core.is_running().await.unwrap());
+        core.shutdown_operation().await.unwrap();
+    }
 
     #[tokio::test]
     async fn windows_first_run_cannot_enable_tun() {

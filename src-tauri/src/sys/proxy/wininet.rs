@@ -1,7 +1,14 @@
 //! One WinINet transaction for the current user's LAN connection. Keep the
 //! original strings intact, including per-protocol servers and disabled PACs.
 use super::*;
-use std::{fs, io, path::Path, ptr};
+use std::{
+    fs,
+    io::{self, Read},
+    os::windows::{fs::OpenOptionsExt, process::CommandExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    ptr,
+};
 use windows_sys::Win32::{Foundation::GlobalFree, Networking::WinInet::*};
 
 const SERVICE: &str = "Windows LAN";
@@ -219,8 +226,37 @@ impl Mutation {
     }
 }
 
-impl SystemProxyState {
-    pub(crate) fn recover_windows_proxy(&self, root: &Path) -> Result<(), String> {
+pub(crate) const PROXY_WATCH_ARG: &str = "--watch-system-proxy";
+
+// The GUI keeps an exclusive handle throughout its lifetime. After a crash
+// either the watcher or a fast relaunch can recover, but never both at once.
+pub(super) struct Recovery {
+    path: PathBuf,
+    _lock: fs::File,
+    watcher: StdMutex<Option<Child>>,
+}
+
+impl Recovery {
+    fn acquire(root: &Path) -> Result<Self, String> {
+        fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        let lock = root.join(".windows-proxy.lock");
+        let mut retries = 50;
+        let lock = loop {
+            match fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .share_mode(0)
+                .open(&lock)
+            {
+                Ok(file) => break file,
+                Err(e) if e.raw_os_error() == Some(32) && retries > 0 => {
+                    retries -= 1;
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(e) => return Err(format!("Cannot lock Windows proxy recovery: {e}")),
+            }
+        };
         let path = root.join(".windows-proxy-session.json");
         match fs::read(&path) {
             Ok(bytes) => {
@@ -235,18 +271,65 @@ impl SystemProxyState {
             Err(e) if e.kind() == io::ErrorKind::NotFound => (),
             Err(e) => return Err(e.to_string()),
         }
-        self.recovery_path
-            .set(path)
+        Ok(Self {
+            path,
+            _lock: lock,
+            watcher: StdMutex::new(None),
+        })
+    }
+}
+
+// This ordinary user process has no UI, network listener or persistent startup
+// entry. Its private stdin pipe reaches EOF even if the GUI is terminated.
+pub(crate) fn watch_proxy_owner() -> Result<(), String> {
+    let mut byte = [0];
+    if io::stdin().read(&mut byte).map_err(|e| e.to_string())? != 0 {
+        return Err("Unexpected proxy watcher input".into());
+    }
+    let root = dirs::data_dir()
+        .ok_or("Missing application data directory")?
+        .join("com.clash-way.app");
+    if root.join(".windows-proxy-session.json").exists() {
+        Recovery::acquire(&root)?;
+    }
+    Ok(())
+}
+
+impl SystemProxyState {
+    pub(crate) fn recover_windows_proxy(&self, root: &Path) -> Result<(), String> {
+        self.recovery
+            .set(Recovery::acquire(root)?)
             .map_err(|_| "Already initialized".into())
     }
 
-    fn remember(&self, change: &Mutation) -> Result<(), String> {
-        let path = self
-            .recovery_path
+    fn recovery(&self) -> Result<&Recovery, String> {
+        self.recovery
             .get()
-            .ok_or("Proxy recovery not initialized")?;
+            .ok_or_else(|| "Proxy recovery not initialized".into())
+    }
+
+    pub(super) fn ensure_watcher(&self) -> Result<(), String> {
+        let mut slot = self.recovery()?.watcher.lock().map_err(|e| e.to_string())?;
+        if let Some(child) = slot.as_mut() {
+            if child.try_wait().map_err(|e| e.to_string())?.is_none() {
+                return Ok(());
+            }
+        }
+        let child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+            .arg(PROXY_WATCH_ARG)
+            .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Cannot start system proxy recovery: {e}"))?;
+        *slot = Some(child);
+        Ok(())
+    }
+
+    fn remember(&self, change: &Mutation) -> Result<(), String> {
         crate::profiles::atomic_write(
-            path,
+            &self.recovery()?.path,
             &serde_json::to_vec(change).map_err(|e| e.to_string())?,
         )
     }
@@ -296,11 +379,7 @@ impl SystemProxyState {
             write(&restored)?;
         }
         if !change.inverse {
-            let path = self
-                .recovery_path
-                .get()
-                .ok_or("Proxy recovery not initialized")?;
-            if let Err(e) = fs::remove_file(path) {
+            if let Err(e) = fs::remove_file(&self.recovery()?.path) {
                 if e.kind() != io::ErrorKind::NotFound {
                     return Err(e.to_string());
                 }
@@ -419,6 +498,7 @@ mod tests {
             format!("http://127.0.0.1:{}/pac", state.pac_port.unwrap())
         );
         proxy.shutdown_session().await.unwrap();
+        drop(proxy);
         assert_eq!(read().unwrap(), original.0);
         assert!(!root.path().join(".windows-proxy-session.json").exists());
 

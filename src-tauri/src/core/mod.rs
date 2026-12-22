@@ -731,6 +731,18 @@ impl CoreState {
             };
             match health {
                 Ok(()) => {
+                    #[cfg(windows)]
+                    if let Some(port) = config
+                        .get("mixed-port")
+                        .and_then(Value::as_u64)
+                        .and_then(|p| u16::try_from(p).ok())
+                        .filter(|p| *p != 0)
+                    {
+                        if let Err(error) = self.check_mixed_port(port).await {
+                            self.discard_staged_runtime_config(&staged);
+                            return self.fail_attempt(generation, error).await;
+                        }
+                    }
                     #[cfg(test)]
                     if self.delay_health_commit.load(Ordering::Relaxed) {
                         sleep(Duration::from_millis(50)).await;
@@ -1788,6 +1800,19 @@ impl CoreState {
 
     pub(crate) async fn is_running(&self) -> Result<bool, String> {
         Ok(self.snapshot().await?.status == CoreStatus::Running)
+    }
+
+    #[cfg(windows)]
+    pub(crate) async fn check_mixed_port(&self, port: u16) -> Result<(), String> {
+        let pid = self
+            .inner
+            .lock()
+            .await
+            .child
+            .as_ref()
+            .and_then(Child::id)
+            .ok_or("Mihomo is no longer running")?;
+        crate::windows::check_listener(pid, port).await
     }
 
     #[cfg(target_os = "macos")]

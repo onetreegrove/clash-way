@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react'
+import React, { useEffect, useLayoutEffect, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { IoCheckmark, IoClose, IoAlertSharp, IoInformationSharp, IoCopy } from 'react-icons/io5'
 import i18next from 'i18next'
@@ -209,7 +209,8 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     removeToast(id)
   }, [])
 
-  useEffect(() => {
+  // Subscribe before RuntimePreferences reports recovery errors in its first effect.
+  useLayoutEffect(() => {
     const listener: ToastListener = (newToasts) => setCurrentToasts(newToasts)
     listeners.push(listener)
     return () => {

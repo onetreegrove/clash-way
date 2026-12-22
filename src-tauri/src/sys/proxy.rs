@@ -25,6 +25,8 @@ use tokio::{
 };
 #[cfg(windows)]
 use wininet::Mutation;
+#[cfg(windows)]
+pub(crate) use wininet::{watch_proxy_owner, PROXY_WATCH_ARG};
 
 #[cfg(target_os = "macos")]
 const NETWORK_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
@@ -274,7 +276,7 @@ pub struct SystemProxyState {
     #[cfg(target_os = "macos")]
     runner: Arc<dyn NetworkSetupRunner>,
     #[cfg(windows)]
-    recovery_path: std::sync::OnceLock<std::path::PathBuf>,
+    recovery: std::sync::OnceLock<wininet::Recovery>,
     pac: PacServer,
     transition_lock: Mutex<()>,
     applied: Mutex<Option<AppliedProxyConfig>>,
@@ -305,7 +307,7 @@ impl SystemProxyState {
             #[cfg(target_os = "macos")]
             runner,
             #[cfg(windows)]
-            recovery_path: std::sync::OnceLock::new(),
+            recovery: std::sync::OnceLock::new(),
             pac: PacServer::new(),
             transition_lock: Mutex::new(()),
             applied: Mutex::new(None),
@@ -1324,6 +1326,18 @@ async fn apply_requested(
         // A disabled transition never resolves a new proxy target.
         1
     };
+    #[cfg(windows)]
+    if requested.enable {
+        let core = app.state::<crate::core::CoreState>();
+        if let Err(message) = core
+            .check_mixed_port(port)
+            .await
+            .and_then(|_| proxy.ensure_watcher())
+        {
+            let error = SystemProxyError::simple("proxyUnavailable", message);
+            return Err(emit_proxy_error(app, proxy, error).await);
+        }
+    }
     let persisted_request = requested.clone();
     let result = proxy
         .apply_and_persist(requested, port, || {

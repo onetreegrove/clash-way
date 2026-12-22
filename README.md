@@ -6,9 +6,11 @@ Clash Party / Mihomo Party 的 Tauri 2 迁移项目。使用 React 19、TypeScri
 
 使用普通用户权限运行。可管理订阅、节点、规则、连接、日志、流量、系统代理和 PAC。左键点击托盘图标可恢复主窗口，右键菜单可切换代理或退出。关闭主窗口只会隐藏窗口。
 
-Windows 暂不提供 TUN、Sub-Store、旧版数据迁移或应用内更新。运行配置会在合并订阅和覆写后强制关闭 TUN。仅使用当前用户的 WinINet 局域网代理设置，未接管 WinHTTP 或独立拨号连接。退出时恢复仍属于本次会话的设置。若强制结束应用，系统代理可能在下次启动恢复前仍指向本机。
+Windows 暂不提供 TUN、Sub-Store、旧版数据迁移或应用内更新。运行配置会在合并订阅和覆写后强制关闭 TUN。仅使用当前用户的 WinINet 局域网代理设置，未接管 WinHTTP 或独立拨号连接。
 
-如果拿到的是 Windows x64 测试 ZIP，请先确认系统已安装 WebView2 Runtime，再完整解压并运行 `Clash Way.exe`。保留同目录的 `mihomo.exe` 和 `WebView2Loader.dll`。配置保存在 `%APPDATA%\com.clash-way.app`。首次启动默认使用混合端口 `7890`，请先退出占用该端口的其他代理软件。
+开启系统代理时，任务管理器中会出现一个额外的 Clash Way 进程。它以当前用户权限等待主程序退出，主程序崩溃时会尝试恢复仍属于本次会话的代理设置。正常退出由主程序负责恢复。如果整个进程树被强制结束或机器断电，重开应用会先处理遗留记录，再按已保存的开关状态启动代理。要恢复原有设置，请关闭应用内的系统代理或正常退出。
+
+如果拿到的是 Windows x64 测试 ZIP，请先确认系统已安装 WebView2 Runtime，再完整解压并运行 `Clash Way.exe`。保留同目录的 `mihomo.exe` 和 `WebView2Loader.dll`。配置保存在 `%APPDATA%\com.clash-way.app`。首次启动默认使用混合端口 `7890`。若端口由其他程序占用，请释放端口或修改混合端口后重启内核。应用会在内核启动和启用系统代理时检查端口归属。
 
 ### Windows 开发与构建
 

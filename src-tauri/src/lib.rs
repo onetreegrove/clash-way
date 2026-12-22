@@ -88,6 +88,13 @@ pub fn run_internal_mode() -> Option<i32> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn run_internal_mode() -> Option<i32> {
+    #[cfg(windows)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == sys::PROXY_WATCH_ARG)
+    {
+        return Some(i32::from(sys::watch_proxy_owner().is_err()));
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == override_js::ARG)

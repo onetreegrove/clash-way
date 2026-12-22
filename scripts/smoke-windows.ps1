@@ -12,8 +12,9 @@ $expected = (Get-FileHash "$PSScriptRoot/../src-tauri/bin/mihomo-x86_64-pc-windo
 if ((Get-FileHash -LiteralPath $core).Hash -ne $expected) { throw 'Installed sidecar mismatch' }
 $gui = @(Get-ChildItem -LiteralPath $dest -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(mihomo|uninstall)\.exe$' })
 if ($gui.Count -ne 1) { throw 'Expected one desktop executable' }
-$runtime = Join-Path $env:APPDATA 'com.clash-way.app/data/runtime/config.yaml'
-if (Test-Path -LiteralPath $runtime) { throw 'Expected a clean application data directory' }
+$data = Join-Path $env:APPDATA 'com.clash-way.app'
+$runtime = Join-Path $data 'data/runtime/config.yaml'
+if (Test-Path -LiteralPath $data) { throw 'Expected a clean application data directory' }
 $app = Start-Process -FilePath $gui[0].FullName -PassThru
 try {
     for ($i = 0; $i -lt 90; $i++) {
@@ -44,3 +45,46 @@ try {
     if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
 }
 if (-not $child[0].WaitForExit(10000)) { throw 'Orphaned Mihomo process' }
+
+# Exercise the actual installed watcher, including stdin closure on forced exit.
+# The Rust proxy tests also check the detailed WinINet flags and rollback paths.
+function Get-ProxyPreferences {
+    $key = Get-Item 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    [ordered]@{
+        manual = [int]$key.GetValue('ProxyEnable')
+        server = [string]$key.GetValue('ProxyServer')
+        bypass = [string]$key.GetValue('ProxyOverride')
+        pac = [string]$key.GetValue('AutoConfigURL')
+    }
+}
+$original = Get-ProxyPreferences | ConvertTo-Json -Compress
+$journal = Join-Path $data '.windows-proxy-session.json'
+foreach ($mode in 'manual', 'auto') {
+    Set-Content -LiteralPath (Join-Path $data 'config/app.yaml') -Value "sysProxy:`n  enable: true`n  mode: $mode"
+    $app = Start-Process -FilePath $gui[0].FullName -PassThru
+    try {
+        $ready = $false
+        for ($i = 0; $i -lt 120; $i++) {
+            if ($app.HasExited) { throw "Early exit during $mode test" }
+            $state = Get-ProxyPreferences
+            if (Test-Path -LiteralPath $journal) {
+                if ($mode -eq 'manual') {
+                    $ready = $state.manual -eq 1 -and $state.server -eq '127.0.0.1:7890'
+                } else {
+                    $ready = $state.manual -eq 0 -and $state.pac -match '^http://127\.0\.0\.1:\d+/pac$'
+                }
+            }
+            if ($ready) { break }
+            Start-Sleep -Milliseconds 250
+        }
+        if (-not $ready) { throw "Failed to enable $mode proxy" }
+    } finally {
+        if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
+    }
+    for ($i = 0; $i -lt 40 -and (Test-Path -LiteralPath $journal); $i++) {
+        Start-Sleep -Milliseconds 250
+    }
+    if ((Test-Path -LiteralPath $journal) -or (Get-ProxyPreferences | ConvertTo-Json -Compress) -cne $original) {
+        throw "Proxy settings not restored after forced $mode exit"
+    }
+}
