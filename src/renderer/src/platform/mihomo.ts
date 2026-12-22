@@ -40,12 +40,12 @@ export function mihomoRules(): Promise<IMihomoRulesInfo> {
   return invokeCommand<IMihomoRulesInfo>('mihomo_rules')
 }
 
-export function mihomoChangeProxy(group: string, proxy: string): Promise<IMihomoProxy> {
-  return invokeCommand<IMihomoProxy>('mihomo_change_proxy', { group, proxy })
+export function mihomoChangeProxy(group: string, proxy: string): Promise<IMihomoProxy | null> {
+  return invokeCommand<IMihomoProxy | null>('mihomo_change_proxy', { group, proxy })
 }
 
-export function mihomoUnfixedProxy(group: string): Promise<IMihomoProxy> {
-  return invokeCommand<IMihomoProxy>('mihomo_unfixed_proxy', { group })
+export function mihomoUnfixedProxy(group: string): Promise<IMihomoProxy | null> {
+  return invokeCommand<IMihomoProxy | null>('mihomo_unfixed_proxy', { group })
 }
 
 export function mihomoCloseConnection(id: string): Promise<void> {

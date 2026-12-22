@@ -112,6 +112,20 @@ impl ControllerClient {
         query: &[(&str, String)],
         body: Option<Value>,
     ) -> Result<Value, String> {
+        Ok(self
+            .request_optional_json(method, segments, query, body)
+            .await?
+            .unwrap_or(Value::Null))
+    }
+
+    // Keep HTTP 204 distinct from a missing or null payload on a 200 response.
+    async fn request_optional_json(
+        &self,
+        method: Method,
+        segments: &[&str],
+        query: &[(&str, String)],
+        body: Option<Value>,
+    ) -> Result<Option<Value>, String> {
         let endpoint = self.endpoint(segments, query)?;
         let endpoint_label = endpoint.path().to_string();
         let mut request = self.client.request(method.clone(), endpoint);
@@ -125,6 +139,9 @@ impl ControllerClient {
             format!("Mihomo controller {method} {endpoint_label} failed: {error}")
         })?;
         let status = response.status();
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
         if !status.is_success() {
             return Err(format!(
                 "Mihomo controller {method} {endpoint_label} returned HTTP {}",
@@ -135,9 +152,9 @@ impl ControllerClient {
             format!("Mihomo controller {method} {endpoint_label} response read failed: {error}")
         })?;
         if response.trim().is_empty() {
-            return Ok(Value::Null);
+            return Ok(Some(Value::Null));
         }
-        serde_json::from_str(&response).map_err(|error| {
+        serde_json::from_str(&response).map(Some).map_err(|error| {
             format!("Mihomo controller {method} {endpoint_label} returned invalid JSON: {error}")
         })
     }
@@ -162,24 +179,32 @@ impl ControllerWriter {
     }
 
     async fn change_proxy(&self, group: &str, proxy: &str) -> Result<Value, String> {
-        let result = self
-            .client
-            .request_json(
-                Method::PUT,
-                &["proxies", group],
-                &[],
-                Some(serde_json::json!({ "name": proxy })),
-            )
-            .await?;
-        validate_proxy_response(result)
+        self.mutate_proxy(
+            Method::PUT,
+            group,
+            Some(serde_json::json!({ "name": proxy })),
+        )
+        .await
     }
 
     async fn unfixed_proxy(&self, group: &str) -> Result<Value, String> {
-        let result = self
+        self.mutate_proxy(Method::DELETE, group, None).await
+    }
+
+    async fn mutate_proxy(
+        &self,
+        method: Method,
+        group: &str,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
+        match self
             .client
-            .request_json(Method::DELETE, &["proxies", group], &[], None)
-            .await?;
-        validate_proxy_response(result)
+            .request_optional_json(method, &["proxies", group], &[], body)
+            .await?
+        {
+            Some(value) => validate_proxy_response(value),
+            None => Ok(Value::Null),
+        }
     }
 
     async fn close_connection(&self, id: &str) -> Result<(), String> {
@@ -1460,6 +1485,33 @@ mod tests {
             25
         );
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn proxy_mutations_accept_no_content_but_reject_missing_proxy_on_ok() {
+        for (status, body) in [(204, ""), (200, ""), (200, "null"), (400, "")] {
+            for change in [true, false] {
+                let (url, server) = start_server(HashMap::from([(
+                    "/proxies/Group".into(),
+                    (status, body.into(), Duration::ZERO),
+                )]))
+                .await;
+                let writer = ControllerWriter::new(
+                    ControllerClient::with_timeout(url, Duration::from_secs(1)).unwrap(),
+                );
+                let result = if change {
+                    writer.change_proxy("Group", "Proxy").await
+                } else {
+                    writer.unfixed_proxy("Group").await
+                };
+                if status == 204 {
+                    assert_eq!(result.unwrap(), Value::Null);
+                } else {
+                    assert!(result.is_err(), "accepted HTTP {status} with body {body:?}");
+                }
+                server.await.unwrap();
+            }
+        }
     }
 
     #[tokio::test]

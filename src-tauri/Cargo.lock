@@ -139,6 +139,7 @@ name = "app"
 version = "1.9.6"
 dependencies = [
  "age",
+ "auto-launch",
  "axum",
  "base64 0.22.1",
  "block2",

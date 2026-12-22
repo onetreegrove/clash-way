@@ -2,8 +2,23 @@ use tauri::{AppHandle, Manager, State, Theme};
 
 #[tauri::command]
 pub fn login_item(app: AppHandle, enabled: Option<bool>) -> Result<bool, String> {
-    use tauri_plugin_autostart::ManagerExt;
-    let manager = app.autolaunch();
+    #[cfg(not(windows))]
+    let manager = {
+        use tauri_plugin_autostart::ManagerExt;
+        app.autolaunch()
+    };
+    #[cfg(windows)]
+    let manager = {
+        // The plugin passes the raw path to auto-launch. Run values are command
+        // lines, so quote the executable even when only its file name has spaces.
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let path = exe.to_str().ok_or("Invalid startup executable path")?;
+        auto_launch::AutoLaunch::new(
+            &app.package_info().name,
+            &format!(r#""{path}""#),
+            &[] as &[&str],
+        )
+    };
     if let Some(enable) = enabled {
         if enable {
             manager.enable()

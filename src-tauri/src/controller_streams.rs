@@ -61,7 +61,7 @@ impl ControllerStream {
     }
 
     fn validate(self, frame: &str) -> Option<Value> {
-        let value = serde_json::from_str::<Value>(frame).ok()?;
+        let mut value = serde_json::from_str::<Value>(frame).ok()?;
         let object = value.as_object()?;
         match self {
             Self::Traffic => {
@@ -83,11 +83,11 @@ impl ControllerStream {
                 required_unsigned(object, "downloadTotal")?;
                 required_unsigned(object, "uploadTotal")?;
                 required_unsigned(object, "memory")?;
-                if object
-                    .get("connections")
-                    .is_some_and(|connections| !connections.is_array())
-                {
-                    return None;
+                match object.get("connections") {
+                    // Mihomo sends null when the last active connection closes.
+                    Some(Value::Null) => value["connections"] = Value::Array(Vec::new()),
+                    Some(Value::Array(_)) | None => {}
+                    _ => return None,
                 }
             }
         }
@@ -396,6 +396,11 @@ mod tests {
         assert!(ControllerStream::Connections
             .validate(r#"{"downloadTotal":1,"uploadTotal":2,"memory":3,"connections":[]}"#)
             .is_some());
+        let idle = ControllerStream::Connections
+            .validate(r#"{"downloadTotal":1,"uploadTotal":2,"memory":3,"connections":null}"#)
+            .unwrap();
+        assert!(idle["connections"].as_array().unwrap().is_empty());
+        assert_eq!(idle["downloadTotal"], 1);
         assert!(ControllerStream::Connections
             .validate(r#"{"downloadTotal":1,"uploadTotal":2,"memory":3,"connections":{}}"#)
             .is_none());

@@ -113,7 +113,7 @@ export default function RuntimeSettings(): React.JSX.Element {
         <Input
           key={appConfig?.showWindowShortcut}
           label={t('runtime.shortcut', 'Show window shortcut')}
-          placeholder="Command+Shift+K"
+          placeholder={platform === 'win32' ? 'Ctrl+Shift+K' : 'Command+Shift+K'}
           defaultValue={appConfig?.showWindowShortcut ?? ''}
           onBlur={(event) => {
             const previous = appConfig?.showWindowShortcut ?? ''
