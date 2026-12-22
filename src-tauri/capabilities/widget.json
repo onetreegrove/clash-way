@@ -1,0 +1,6 @@
+{
+  "identifier": "widget-drag",
+  "description": "Allow dragging the floating traffic display",
+  "windows": ["widget"],
+  "permissions": ["core:window:allow-start-dragging"]
+}

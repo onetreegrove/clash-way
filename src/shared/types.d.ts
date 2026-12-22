@@ -324,6 +324,8 @@ interface IAppConfig {
   connectionTableSortDirection?: 'asc' | 'desc'
   displayIcon?: boolean
   displayAppName?: boolean
+  widgetPassthrough?: boolean
+  widgetVisible?: boolean
   spinFloatingIcon?: boolean
   disableTray?: boolean
   swapTrayClick?: boolean
@@ -576,6 +578,8 @@ interface IProfileConfig {
 }
 
 interface IOverrideItem {
+  trusted?: boolean
+  loadError?: string
   id: string
   type: 'remote' | 'local'
   ext: 'js' | 'yaml'
@@ -586,7 +590,14 @@ interface IOverrideItem {
   file?: string
 }
 
+interface RuleEdits {
+  prepend?: string[]
+  append?: string[]
+  delete?: string[]
+}
 interface IOverrideConfig {
+  revision?: number
+  ruleSets?: Record<string, RuleEdits>
   items: IOverrideItem[]
 }
 

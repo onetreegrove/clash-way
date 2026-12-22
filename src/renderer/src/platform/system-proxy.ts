@@ -56,6 +56,10 @@ export function applySystemProxy(settings: ISysProxyConfig): Promise<ISystemProx
   return invokeSystemProxy('apply_system_proxy', { settings })
 }
 
+export function saveSystemProxySettings(settings: ISysProxyConfig): Promise<ISystemProxyState> {
+  return invokeSystemProxy('save_system_proxy_settings', { settings })
+}
+
 export function triggerSysProxy(enable: boolean): Promise<ISystemProxyState> {
   return invokeSystemProxy('trigger_system_proxy', { enable })
 }

@@ -37,6 +37,15 @@ pub(super) async fn download(
     item: &mut Map<String, Value>,
     config: &ConfigState,
 ) -> Result<String, String> {
+    let body = fetch_text(item, config).await?;
+    validate_body(&body)?;
+    Ok(body)
+}
+
+pub(super) async fn fetch_text(
+    item: &mut Map<String, Value>,
+    config: &ConfigState,
+) -> Result<String, String> {
     let url = url(item)?;
     let app = config.app_config()?;
     let timeout = item
@@ -121,7 +130,6 @@ pub(super) async fn download(
         bytes.extend_from_slice(&chunk);
     }
     let body = String::from_utf8(bytes).map_err(|_| "Expected UTF-8 subscription YAML")?;
-    validate_body(&body)?;
     if item
         .get("name")
         .and_then(Value::as_str)
@@ -193,7 +201,9 @@ pub(super) async fn refresh(
         && serialize_profile_yaml(parse_profile_yaml(&content, id)?, id)? != old_content
     {
         if index["current"] != id {
-            state.validate_candidate(config, core, &content, id).await?;
+            state
+                .validate_candidate(config, core, &content, id, &index)
+                .await?;
         }
         state
             .set_profile_str_locked(id, &content, config, core)

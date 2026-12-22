@@ -616,6 +616,70 @@ fn configured_mode(config: &ConfigState) -> Result<String, String> {
         .to_string())
 }
 
+fn provider_kind(kind: &str) -> Result<&str, String> {
+    match kind {
+        "proxies" | "rules" => Ok(kind),
+        _ => Err("Unknown provider type".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn list_providers(state: State<'_, CoreState>, kind: String) -> Result<Value, String> {
+    let (writer, active) = controller_writer(&state).await?;
+    let result = writer
+        .client
+        .request_json(
+            Method::GET,
+            &["providers", provider_kind(&kind)?],
+            &[],
+            None,
+        )
+        .await?;
+    ensure_controller_generation(&state, &active).await?;
+    let providers = result["providers"]
+        .as_object()
+        .ok_or("Expected a provider map")?;
+    let mut rows = Vec::new();
+    for (name, info) in providers {
+        let count = info["ruleCount"]
+            .as_u64()
+            .or_else(|| info["proxies"].as_array().map(|rows| rows.len() as u64));
+        rows.push(serde_json::json!({"name":name,"count":count,"vehicle":info["vehicleType"],"updated":info["updatedAt"]}));
+    }
+    Ok(Value::Array(rows))
+}
+
+#[tauri::command]
+pub async fn update_resource(
+    state: State<'_, CoreState>,
+    kind: String,
+    name: Option<String>,
+) -> Result<(), String> {
+    let (writer, active) = controller_writer(&state).await?;
+    let client = writer
+        .client
+        .with_request_timeout(Duration::from_secs(90))?;
+    if kind == "geo" && name.is_none() {
+        client
+            .request_json(Method::POST, &["configs", "geo"], &[], None)
+            .await?;
+    } else {
+        let name = required_identifier("provider", name.unwrap_or_default())?;
+        if matches!(name.as_str(), "." | "..") {
+            return Err("Invalid provider name".into());
+        }
+        client
+            .request_json(
+                Method::PUT,
+                &["providers", provider_kind(&kind)?, &name],
+                &[],
+                None,
+            )
+            .await?;
+    }
+    ensure_controller_generation(&state, &active).await
+}
+
 #[tauri::command]
 pub async fn mihomo_version(state: State<'_, CoreState>) -> Result<Value, String> {
     controller_reader(&state).await?.version().await

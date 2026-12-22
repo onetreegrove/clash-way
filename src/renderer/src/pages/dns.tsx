@@ -6,7 +6,7 @@ import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { mihomoHotReloadConfig } from '@renderer/utils/ipc'
+import { applyRuntimeSettings } from '@renderer/platform/runtime'
 import React, { Key, ReactNode, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -23,8 +23,8 @@ type DnsSubkeyListKey = 'nameserverPolicy' | 'hosts'
 
 const DNS: React.FC = () => {
   const { t } = useTranslation()
-  const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
-  const { appConfig, patchAppConfig } = useAppConfig()
+  const { controledMihomoConfig } = useControledMihomoConfig()
+  const { appConfig } = useAppConfig()
   const { nameserverPolicy, useNameserverPolicy, controlDns = true } = appConfig || {}
   const { dns, hosts } = controledMihomoConfig || {}
   const {
@@ -65,6 +65,7 @@ const DNS: React.FC = () => {
   const fallbackDomain = Array.isArray(fallbackFilter?.domain)
     ? fallbackFilter.domain
     : ['+.google.com', '+.facebook.com', '+.youtube.com']
+  const [saving, setSaving] = useState(false)
   const [changed, setChanged] = useState(false)
   const [values, originSetValues] = useState({
     enable,
@@ -81,15 +82,19 @@ const DNS: React.FC = () => {
     proxyServerNameserver,
     directNameserver,
     fallback,
-    fallbackGeoip: (fallbackFilter?.geoip || true) as string | true | string[],
+    fallbackGeoip: (fallbackFilter?.geoip ?? true) as string | true | string[],
     fallbackGeoipCode: fallbackFilter?.['geoip-code'] || 'CN',
     fallbackIpcidr,
     fallbackDomain,
-    useNameserverPolicy,
-    nameserverPolicy: Object.entries(nameserverPolicy || {}).map(([domain, value]) => ({
-      domain,
-      value
-    })),
+    useNameserverPolicy: dns?.['nameserver-policy']
+      ? Object.keys(dns['nameserver-policy']).length > 0
+      : useNameserverPolicy,
+    nameserverPolicy: Object.entries(dns?.['nameserver-policy'] ?? nameserverPolicy ?? {}).map(
+      ([domain, value]) => ({
+        domain,
+        value
+      })
+    ),
     hosts: Object.entries(hosts || {}).map(([domain, value]) => ({ domain, value }))
   })
 
@@ -174,22 +179,14 @@ const DNS: React.FC = () => {
   }
 
   const onSave = async (patch: Partial<IMihomoConfig>): Promise<void> => {
-    const nextNameserverPolicy = getNameserverPolicy()
-    await patchAppConfig({
-      nameserverPolicy: nextNameserverPolicy,
-      useNameserverPolicy: values.useNameserverPolicy
-    })
+    setSaving(true)
     try {
+      await applyRuntimeSettings(patch)
       setChanged(false)
-      await patchControledMihomoConfig({
-        ...patch,
-        dns: patch.dns ? { ...patch.dns, 'nameserver-policy': nextNameserverPolicy } : patch.dns
-      })
-      if (controlDns) {
-        await mihomoHotReloadConfig()
-      }
     } catch (e) {
       showErrorSync(e, t('common.error.dnsConfigSaveFailed'))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -200,6 +197,7 @@ const DNS: React.FC = () => {
         changed && (
           <Button
             size="sm"
+            isLoading={saving}
             className="app-nodrag"
             color="primary"
             onPress={() => {
@@ -219,21 +217,19 @@ const DNS: React.FC = () => {
                 'direct-nameserver': values.directNameserver,
                 fallback: values.fallback,
                 'fallback-filter': {
-                  ...(values.fallbackGeoip ? { geoip: values.fallbackGeoip } : {}),
+                  geoip: values.fallbackGeoip,
                   'geoip-code': values.fallbackGeoipCode,
                   ipcidr: values.fallbackIpcidr,
                   domain: values.fallbackDomain
                 }
               }
-              if (values.useNameserverPolicy) {
-                dnsConfig['nameserver-policy'] = Object.fromEntries(
-                  values.nameserverPolicy.map(({ domain, value }) => [domain, value])
-                )
-              }
-              const result: Partial<IMihomoConfig> = { dns: dnsConfig }
-              if (values.useHosts) {
-                result['hosts'] = Object.fromEntries(
-                  values.hosts.map(({ domain, value }) => [domain, value])
+              dnsConfig['nameserver-policy'] = getNameserverPolicy()
+              const result: Partial<IMihomoConfig> = {
+                dns: dnsConfig,
+                hosts: Object.fromEntries(
+                  values.hosts
+                    .filter((row) => row.domain)
+                    .map(({ domain, value }) => [domain, value])
                 )
               }
               onSave(result)

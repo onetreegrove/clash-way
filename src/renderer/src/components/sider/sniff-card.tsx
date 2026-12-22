@@ -3,7 +3,7 @@ import { toast } from '@renderer/components/base/toast'
 import BorderSwitch from '@renderer/components/base/border-swtich'
 import { RiScan2Fill } from 'react-icons/ri'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { mihomoHotReloadConfig } from '@renderer/utils/ipc'
+import { setSectionControl } from '@renderer/platform/runtime'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
@@ -15,7 +15,7 @@ interface Props {
 }
 const SniffCard: React.FC<Props> = (props) => {
   const { t } = useTranslation()
-  const { appConfig, patchAppConfig } = useAppConfig()
+  const { appConfig } = useAppConfig()
   const { iconOnly } = props
   const {
     sniffCardStatus = 'col-span-1',
@@ -38,8 +38,7 @@ const SniffCard: React.FC<Props> = (props) => {
   const transform = tf ? { x: tf.x, y: tf.y, scaleX: 1, scaleY: 1 } : null
   const onChange = async (controlSniff: boolean): Promise<void> => {
     try {
-      await patchAppConfig({ controlSniff })
-      await mihomoHotReloadConfig()
+      await setSectionControl('controlSniff', controlSniff)
     } catch (e) {
       toast.error(String(e))
     }

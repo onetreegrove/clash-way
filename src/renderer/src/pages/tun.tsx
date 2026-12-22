@@ -13,6 +13,8 @@ import {
 import React, { Key, useMemo, useState } from 'react'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { MdDeleteForever } from 'react-icons/md'
+import { useTunState } from '@renderer/hooks/use-tun-state'
+import { toast } from '@renderer/components/base/toast'
 import { useTranslation } from 'react-i18next'
 
 const Tun: React.FC = () => {
@@ -40,6 +42,8 @@ const Tun: React.FC = () => {
   const [authPending, setAuthPending] = useState(false)
   const [draftValues, setDraftValues] = useState<typeof sourceValues | null>(null)
   const [dnsPending, setDnsPending] = useState(false)
+  const actual = useTunState()
+  const busy = authPending || saving || dnsPending || actual?.transitionPhase !== 'idle'
   const values = changed && draftValues ? draftValues : sourceValues
   const setValues = (v: typeof values): void => {
     setDraftValues(v)
@@ -85,6 +89,7 @@ const Tun: React.FC = () => {
               size="sm"
               className="app-nodrag"
               color="primary"
+              isDisabled={busy}
               isLoading={saving}
               onPress={() =>
                 onSave({
@@ -105,17 +110,33 @@ const Tun: React.FC = () => {
           )
         }
       >
+        <div className="p-3 text-sm" role="status">
+          {actual ? (
+            <>
+              {actual.effectiveEnabled ? 'TUN ON' : 'TUN OFF'} · {actual.authorizationState} ·{' '}
+              {actual.transitionPhase}
+              {actual.lastError && (
+                <p className="text-danger">
+                  {actual.lastError.message} ({actual.lastError.rollbackStatus})
+                </p>
+              )}
+            </>
+          ) : (
+            t('common.loading')
+          )}
+        </div>
         <SettingCard className="tun-settings">
           <SettingItem title={t('tun.core.title')} divider>
             <Button
               size="sm"
               color="primary"
+              isDisabled={busy}
               isLoading={authPending}
               onPress={async () => {
                 setAuthPending(true)
                 try {
                   await authorizeTunSession()
-                  new Notification(t('tun.notifications.coreAuthSuccess'))
+                  toast.success(t('tun.notifications.coreAuthSuccess'))
                 } catch (e) {
                   showErrorSync(e, t('common.error.coreAuthFailed'))
                 } finally {
@@ -130,7 +151,7 @@ const Tun: React.FC = () => {
             <Switch
               size="sm"
               isSelected={autoSetDNS}
-              isDisabled={dnsPending}
+              isDisabled={busy}
               onValueChange={async (v) => {
                 setDnsPending(true)
                 try {

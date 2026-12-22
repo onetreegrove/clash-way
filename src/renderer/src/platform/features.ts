@@ -7,8 +7,12 @@ export const availableCards = new Set<SiderCardKey>([
   'log',
   'sysproxy',
   'tun',
-  'mihomo'
+  'mihomo',
+  'dns',
+  'sniff',
+  'resource',
+  'override'
 ])
 export const automaticUpdatesAvailable = false
 export const nativeProcessMetadataAvailable = false
-export const overridesAvailable = false
+export const overridesAvailable = true

@@ -3,12 +3,8 @@ import { toast } from '@renderer/components/base/toast'
 import BorderSwitch from '@renderer/components/base/border-swtich'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { emitIpc, triggerSysProxy } from '@renderer/utils/ipc'
-import {
-  getSystemProxyState,
-  listenSystemProxyState,
-  listenSystemProxyError
-} from '@renderer/platform/system-proxy'
+import { useSystemProxyState } from '@renderer/hooks/use-system-proxy-state'
+import { triggerSysProxy, listenSystemProxyError } from '@renderer/platform/system-proxy'
 import { manageListenerRegistration } from '@renderer/platform/tauri'
 import { AiOutlineGlobal } from 'react-icons/ai'
 import React from 'react'
@@ -28,33 +24,14 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
   const match = location.pathname.includes('/sysproxy')
   const { appConfig } = useAppConfig()
   const { sysproxyCardStatus = 'col-span-1', disableAnimations = false } = appConfig || {}
-  const [enable, setEnabled] = React.useState(false)
+  const actual = useSystemProxyState()
+  const enable = actual?.enabled ?? false
+  const [busy, setBusy] = React.useState(false)
   React.useEffect(() => {
-    let active = true
-    let received = false
-    const dispose = manageListenerRegistration(
-      listenSystemProxyState((state) => {
-        received = true
-        if (active) setEnabled(state.enabled)
-      }),
-      'system-proxy://state-changed'
-    )
-    const disposeErrors = manageListenerRegistration(
-      listenSystemProxyError((error) => {
-        if (active) toast.error(error.message)
-      }),
+    return manageListenerRegistration(
+      listenSystemProxyError((error) => toast.error(error.message)),
       'system-proxy://error'
     )
-    void getSystemProxyState()
-      .then((state) => {
-        if (active && !received) setEnabled(state.enabled)
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
-      dispose()
-      disposeErrors()
-    }
   }, [])
   const {
     attributes,
@@ -69,12 +46,12 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
   const transform = tf ? { x: tf.x, y: tf.y, scaleX: 1, scaleY: 1 } : null
   const onChange = async (enable: boolean): Promise<void> => {
     try {
-      setEnabled((await triggerSysProxy(enable)).enabled)
-
-      void emitIpc('desktop://floating-refresh', undefined)
-      void emitIpc('desktop://tray-refresh', undefined)
+      setBusy(true)
+      await triggerSysProxy(enable)
     } catch (e) {
       toast.error(String(e))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -129,7 +106,8 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
             </Button>
             <BorderSwitch
               isShowBorder={match && enable}
-              isSelected={enable ?? false}
+              isSelected={enable}
+              isDisabled={busy || !actual}
               onValueChange={onChange}
             />
           </div>

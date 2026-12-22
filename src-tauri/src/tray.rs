@@ -20,6 +20,7 @@ use crate::{config::ConfigState, core::CoreState, profiles::ProfileState, tun::c
 
 const TRAY_ID: &str = "main-tray";
 const SHOW_WINDOW_ID: &str = "tray.show-window";
+const PROXY_ID: &str = "tray.proxy";
 const TUN_ID: &str = "tray.tun";
 const QUIT_ID: &str = "tray.quit";
 
@@ -30,7 +31,17 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     let show_window = MenuItem::with_id(app, SHOW_WINDOW_ID, "Show Window", true, None::<&str>)?;
     let tun_item = CheckMenuItem::with_id(app, TUN_ID, "TUN", true, false, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT_ID, "Quit Clash Way", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_window, &tun_item, &quit])?;
+    let proxy_item =
+        CheckMenuItem::with_id(app, PROXY_ID, "System Proxy", true, false, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_window, &proxy_item, &tun_item, &quit])?;
+    let proxy_events = proxy_item.clone();
+    app.listen("system-proxy://state-changed", move |event| {
+        if let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+            if let Some(enabled) = payload["enabled"].as_bool() {
+                let _ = proxy_events.set_checked(enabled);
+            }
+        }
+    });
 
     let tun_item_for_handler = tun_item.clone();
     let tun_enabled = Arc::new(AtomicBool::new(false));
@@ -57,6 +68,25 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
                 return;
             }
 
+            if event.id() == PROXY_ID {
+                let item = proxy_item.clone();
+                let app = app.clone();
+                let _ = item.set_enabled(false);
+                tauri::async_runtime::spawn(async move {
+                    let proxy = app.state::<crate::sys::SystemProxyState>();
+                    let enable = !proxy.snapshot().await.enabled;
+                    let _ = crate::sys::trigger_system_proxy(
+                        app.clone(),
+                        app.state(),
+                        app.state(),
+                        enable,
+                    )
+                    .await;
+                    let _ = item.set_checked(proxy.snapshot().await.enabled);
+                    let _ = item.set_enabled(true);
+                });
+                return;
+            }
             if event.id() != TUN_ID {
                 return;
             }

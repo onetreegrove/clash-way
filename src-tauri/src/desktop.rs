@@ -1,5 +1,64 @@
 use tauri::{AppHandle, Manager, State, Theme};
 
+#[tauri::command]
+pub fn login_item(app: AppHandle, enabled: Option<bool>) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let manager = app.autolaunch();
+    if let Some(enable) = enabled {
+        if enable {
+            manager.enable()
+        } else {
+            manager.disable()
+        }
+        .map_err(|e| e.to_string())?;
+    }
+    manager.is_enabled().map_err(|e| e.to_string())
+}
+
+#[derive(Default)]
+pub struct WindowShortcut(std::sync::Mutex<Option<tauri_plugin_global_shortcut::Shortcut>>);
+
+#[tauri::command]
+pub fn set_window_shortcut(
+    app: AppHandle,
+    state: State<'_, WindowShortcut>,
+    shortcut: String,
+) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+    let mut current = state.0.lock().map_err(|_| "shortcut state unavailable")?;
+    let next = if shortcut.trim().is_empty() {
+        None
+    } else {
+        if !shortcut.contains('+') {
+            return Err("Include a modifier key".into());
+        }
+        Some(shortcut.parse::<Shortcut>().map_err(|e| e.to_string())?)
+    };
+    if next == *current {
+        return Ok(());
+    }
+    let manager = app.global_shortcut();
+    if let Some(key) = next {
+        manager
+            .on_shortcut(key, |app, _, event| {
+                if event.state == ShortcutState::Pressed {
+                    let _ = show_main_window(app.clone());
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(old) = *current {
+        if let Err(error) = manager.unregister(old) {
+            if let Some(key) = next {
+                let _ = manager.unregister(key);
+            }
+            return Err(error.to_string());
+        }
+    }
+    *current = next;
+    Ok(())
+}
+
 fn window(app: &AppHandle, label: &str) -> Result<tauri::WebviewWindow, String> {
     app.get_webview_window(label)
         .ok_or_else(|| format!("window {label} is unavailable"))

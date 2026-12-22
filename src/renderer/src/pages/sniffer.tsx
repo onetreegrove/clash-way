@@ -5,7 +5,7 @@ import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { mihomoHotReloadConfig } from '@renderer/utils/ipc'
+import { applyRuntimeSettings } from '@renderer/platform/runtime'
 import React, { ReactNode, useState } from 'react'
 import { MdDeleteForever } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
@@ -14,7 +14,7 @@ type SnifferListKey = 'skipDomain' | 'forceDomain' | 'skipDstAddress' | 'skipSrc
 
 const Sniffer: React.FC = () => {
   const { t } = useTranslation()
-  const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
+  const { controledMihomoConfig } = useControledMihomoConfig()
   const { appConfig } = useAppConfig()
   const { controlSniff = true } = appConfig || {}
   const { sniffer } = controledMihomoConfig || {}
@@ -46,6 +46,7 @@ const Sniffer: React.FC = () => {
     ],
     'skip-src-address': skipSrcAddress = []
   } = sniffer || {}
+  const [saving, setSaving] = useState(false)
   const [changed, setChanged] = useState(false)
   const [values, originSetValues] = useState({
     enable,
@@ -64,15 +65,14 @@ const Sniffer: React.FC = () => {
   }
 
   const onSave = async (patch: Partial<IMihomoConfig>): Promise<void> => {
+    setSaving(true)
     try {
+      await applyRuntimeSettings(patch)
       setChanged(false)
-      await patchControledMihomoConfig(patch)
-
-      if (controlSniff) {
-        await mihomoHotReloadConfig()
-      }
     } catch (e) {
       showErrorSync(e, t('common.error.snifferConfigSaveFailed'))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -136,6 +136,7 @@ const Sniffer: React.FC = () => {
         changed && (
           <Button
             size="sm"
+            isLoading={saving}
             className="app-nodrag"
             color="primary"
             onPress={() =>

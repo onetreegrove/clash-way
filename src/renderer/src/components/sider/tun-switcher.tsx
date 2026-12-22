@@ -102,7 +102,7 @@ const TunSwitcher: React.FC<Props> = (props) => {
             <BorderSwitch
               isShowBorder={match && Boolean(tunState?.effectiveEnabled)}
               isSelected={tunState?.effectiveEnabled ?? false}
-              isDisabled={pending}
+              isDisabled={pending || tunState?.transitionPhase !== 'idle'}
               onValueChange={onChange}
             />
           </div>

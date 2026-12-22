@@ -23,16 +23,18 @@ jobs:
   build:
     needs: check
     name: Build ${{ matrix.arch }} DMG
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
+            runner: macos-latest
             target: aarch64-apple-darwin
             sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-arm64-v1.18.9.gz
             sidecar_sha256: 909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907
           - arch: x86_64
+            runner: macos-15-intel
             target: x86_64-apple-darwin
             sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-compatible-v1.18.9.gz
             sidecar_sha256: 98c752f8e5de8e50134ea2e377ea9d918980668b52628427f71fbd5c202a1eca
@@ -115,6 +117,10 @@ jobs:
           otool -l "${binaries}/app" | grep -A3 LC_BUILD_VERSION | grep 'minos 13.0'
           plutil -lint "${tmp}/Clash Way.app/Contents/Info.plist"
           echo "Runner $(uname -m), target ${ARCH}"
+          test "$(uname -m)" = "${ARCH}"
+          result="$(printf '%s' '["function main(p) { p.rules.unshift(1); return p }",{"rules":[2]}]' | "${binaries}/app" --evaluate-profile)"
+          test "$result" = '{"rules":[1,2]}'
+          echo "Packaged JavaScript override worker passed"
           HOME="$(mktemp -d)" "${binaries}/mihomo" -t -f "$PWD/src-tauri/src/config/default-mihomo.yaml"
 
       - name: Upload DMG artifact

@@ -6,6 +6,7 @@ mod core;
 mod desktop;
 mod exit;
 mod migration;
+mod override_js;
 #[cfg(target_os = "macos")]
 mod power;
 mod profiles;
@@ -44,6 +45,12 @@ pub fn run_internal_mode() -> Option<i32> {
         eprintln!("{error}");
         return Some(1);
     }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == override_js::ARG)
+    {
+        return Some(i32::from(override_js::worker().is_err()));
+    }
     let mode = mode?;
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -81,16 +88,25 @@ pub fn run_internal_mode() -> Option<i32> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            let _ = desktop::show_main_window(app.clone());
+        }))
+        .plugin(tauri_plugin_autostart::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(desktop::WindowShortcut::default())
         .plugin(tauri_plugin_shell::init())
         .manage(sys::SystemProxyState::new())
         .manage(exit::ExitCoordinator::new())
         .invoke_handler(tauri::generate_handler![
             sys::set_widget_mouse_passthrough,
             sys::apply_system_proxy,
+            sys::save_system_proxy_settings,
             sys::trigger_system_proxy,
             sys::get_system_proxy_state,
             sys::get_pac_port,
             app_info::get_app_info,
+            desktop::login_item,
+            desktop::set_window_shortcut,
             desktop::set_native_theme,
             desktop::show_main_window,
             desktop::close_main_window,
@@ -132,7 +148,12 @@ pub fn run() {
             profiles::remove_profile_item,
             profiles::change_current_profile,
             config::get_override_config,
-            config::set_override_config,
+            config::runtime::set_override_config,
+            config::runtime::set_section_control,
+            config::runtime::apply_runtime_settings,
+            controller::list_providers,
+            controller::update_resource,
+            profiles::download_override,
             migration::get_legacy_migration_state,
             migration::discover_legacy_data,
             migration::run_legacy_migration,
@@ -209,6 +230,10 @@ pub fn run() {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
                 }
+            }
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => {
+                let _ = desktop::show_main_window(app.clone());
             }
             tauri::RunEvent::Resumed => {
                 let app = app.clone();

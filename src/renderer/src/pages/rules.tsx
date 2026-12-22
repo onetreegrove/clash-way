@@ -7,6 +7,7 @@ import { useRules } from '@renderer/hooks/use-rules'
 import { includesIgnoreCase } from '@renderer/utils/includes'
 import { useTranslation } from 'react-i18next'
 
+import RuleEditor from '@renderer/components/rules/rule-editor'
 const RULES_FILTER_KEY = 'rules-filter'
 
 const Rules: React.FC = () => {
@@ -39,6 +40,9 @@ const Rules: React.FC = () => {
   return (
     <BasePage title={t('rules.title')}>
       <div className="sticky top-0 z-40">
+        <div className="px-2">
+          <RuleEditor />
+        </div>
         <div className="flex p-2">
           <Input
             size="sm"
@@ -50,7 +54,7 @@ const Rules: React.FC = () => {
         </div>
         <Divider />
       </div>
-      <div className="h-[calc(100vh-100px)] mt-px">
+      <div className="h-[calc(100vh-136px)] mt-px">
         <Virtuoso
           data={filteredRules}
           itemContent={(i, rule) => (

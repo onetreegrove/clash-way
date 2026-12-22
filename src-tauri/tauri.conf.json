@@ -22,6 +22,7 @@
       {
         "label": "widget",
         "title": "Clash Way Widget",
+        "acceptFirstMouse": true,
         "width": 180,
         "height": 45,
         "resizable": false,

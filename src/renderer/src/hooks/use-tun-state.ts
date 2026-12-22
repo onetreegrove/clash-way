@@ -13,15 +13,18 @@ export function useTunState(): TunState | null {
 
   useEffect(() => {
     let mounted = true
+    let received = false
     void getTunState()
       .then((next) => {
-        if (mounted) setState(next)
+        if (mounted && !received) setState(next)
       })
       .catch(() => undefined)
     const onState = (next: TunState): void => {
+      received = true
       if (mounted) setState(next)
     }
     const onError = (error: TunCommandErrorDetail): void => {
+      received = true
       if (!mounted) return
       setState((previous) =>
         previous

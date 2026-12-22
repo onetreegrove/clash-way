@@ -1,6 +1,12 @@
 import { invokeCommand } from './tauri'
 import { getAppInfo } from './app-info'
 
+export const loginItem = (enabled?: boolean): Promise<boolean> =>
+  invokeCommand('login_item', { enabled })
+export const setWindowShortcut = (shortcut: string): Promise<void> =>
+  invokeCommand('set_window_shortcut', { shortcut })
+export const setWidgetPassthrough = (ignore: boolean): Promise<void> =>
+  invokeCommand('set_widget_mouse_passthrough', { ignore })
 export const getVersion = async (): Promise<string> => (await getAppInfo()).version
 export const getPlatform = async (): Promise<NodeJS.Platform> => (await getAppInfo()).platform
 export const setNativeTheme = (theme: 'system' | 'light' | 'dark'): Promise<void> =>

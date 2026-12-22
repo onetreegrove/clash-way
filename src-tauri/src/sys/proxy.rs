@@ -975,7 +975,7 @@ impl SystemProxyState {
                 return;
             }
         };
-        if self.is_closing() || current.is_some() {
+        if self.is_closing() || current.as_ref().is_some_and(|task| !task.is_finished()) {
             return;
         }
         *current = Some(tokio::spawn(async move {
@@ -1308,6 +1308,20 @@ pub async fn apply_system_proxy(
 }
 
 #[tauri::command]
+pub async fn save_system_proxy_settings(
+    app: AppHandle,
+    proxy: State<'_, SystemProxyState>,
+    config: State<'_, ConfigState>,
+    mut settings: SystemProxyConfig,
+) -> Result<SystemProxySnapshot, SystemProxyError> {
+    let profiles = app.state::<crate::profiles::ProfileState>();
+    let _guard = profiles.lock_mutations().await;
+    // Saving the PAC or bypass list must not enable a disabled proxy.
+    settings.enable = proxy.snapshot().await.enabled;
+    apply_requested(&app, &proxy, &config, settings).await
+}
+
+#[tauri::command]
 pub async fn trigger_system_proxy(
     app: AppHandle,
     proxy: State<'_, SystemProxyState>,
@@ -1429,6 +1443,17 @@ pub(crate) async fn release_after_core_exit(app: &AppHandle) -> Result<(), Syste
     }
 }
 
+fn startup_reset_allowed(closing: bool, code: &str) -> bool {
+    !closing && code != "coreNotRunning"
+}
+
+#[test]
+fn never_clear_proxy_intent_while_waiting_for_the_core() {
+    assert!(!startup_reset_allowed(false, "coreNotRunning"));
+    assert!(!startup_reset_allowed(true, "invalidMixedPort"));
+    assert!(startup_reset_allowed(false, "invalidMixedPort"));
+}
+
 // Called under the profile lifecycle lock, after the core health check.
 pub async fn restore_system_proxy(app: AppHandle) {
     let config = app.state::<ConfigState>();
@@ -1474,7 +1499,7 @@ pub async fn restore_system_proxy(app: AppHandle) {
     };
     if let Err(error) = apply_requested(&app, &proxy, &config, settings).await {
         log::error!("failed to restore system proxy at startup: {error}");
-        if !proxy.is_closing() && error.code != "coreNotRunning" {
+        if startup_reset_allowed(proxy.is_closing(), &error.code) {
             clear_startup_proxy_state(&app, &config, &proxy, startup_revision).await;
         }
     }

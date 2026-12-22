@@ -3,14 +3,17 @@ import { toast } from '@renderer/components/base/toast'
 import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
-import { mihomoUpgradeGeo } from '@renderer/utils/ipc'
+import { applyRuntimeSettings, updateResource } from '@renderer/platform/runtime'
 import { useState } from 'react'
 import { IoMdRefresh } from 'react-icons/io'
 import { useTranslation } from 'react-i18next'
 
 const GeoData: React.FC = () => {
   const { t } = useTranslation()
-  const { controledMihomoConfig, patchControledMihomoConfig } = useControledMihomoConfig()
+  const { controledMihomoConfig } = useControledMihomoConfig()
+  const patchControledMihomoConfig = (patch: Partial<IPublicMihomoConfig>): void => {
+    void applyRuntimeSettings(patch).catch((e) => toast.error(String(e)))
+  }
   const {
     'geox-url': geoxUrl = {
       geoip: 'https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip-lite.dat',
@@ -121,8 +124,8 @@ const GeoData: React.FC = () => {
             onPress={async () => {
               setUpdating(true)
               try {
-                await mihomoUpgradeGeo()
-                new Notification(t('resources.geoData.updateSuccess'))
+                await updateResource('geo')
+                toast.success(t('resources.geoData.updateSuccess'))
               } catch (e) {
                 toast.error(String(e))
               } finally {
@@ -149,9 +152,10 @@ const GeoData: React.FC = () => {
             size="sm"
             type="number"
             className="w-[100px]"
-            value={geoUpdateInterval.toString()}
-            onValueChange={(v) => {
-              patchControledMihomoConfig({ 'geo-update-interval': parseInt(v) })
+            defaultValue={geoUpdateInterval.toString()}
+            key={geoUpdateInterval}
+            onBlur={(event) => {
+              patchControledMihomoConfig({ 'geo-update-interval': Number(event.target.value) })
             }}
           />
         </SettingItem>

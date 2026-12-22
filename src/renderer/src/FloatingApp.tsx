@@ -3,7 +3,7 @@ import MihomoIcon from './components/base/mihomo-icon'
 import { calcTraffic } from './utils/calc'
 import { showMainWindow } from './platform/desktop'
 import { toast } from './components/base/toast'
-import { getSystemProxyState, listenSystemProxyState } from './platform/system-proxy'
+import { useSystemProxyState } from './hooks/use-system-proxy-state'
 import { listenMihomoTraffic } from './platform/mihomo'
 import { manageListenerRegistration } from './platform/tauri'
 import { useAppConfig } from './hooks/use-app-config'
@@ -12,7 +12,7 @@ import { useTunState } from './hooks/use-tun-state'
 const FloatingApp: React.FC = () => {
   const { appConfig } = useAppConfig()
   const { spinFloatingIcon = true } = appConfig || {}
-  const [sysProxyEnabled, setSysProxyEnabled] = useState(false)
+  const sysProxyEnabled = useSystemProxyState()?.enabled
   const tunEnabled = useTunState()?.effectiveEnabled ?? false
 
   const [upload, setUpload] = useState(0)
@@ -27,24 +27,6 @@ const FloatingApp: React.FC = () => {
     if (total < 1024 * 1024 * 1024) return 4
     return 5
   }, [upload, download])
-
-  useEffect(() => {
-    let active = true
-    const update = (state: ISystemProxyState): void => {
-      if (active) setSysProxyEnabled(state.enabled)
-    }
-    const dispose = manageListenerRegistration(
-      listenSystemProxyState(update),
-      'system-proxy://state-changed'
-    )
-    void getSystemProxyState()
-      .then(update)
-      .catch(() => undefined)
-    return (): void => {
-      active = false
-      dispose()
-    }
-  }, [])
 
   const handleTraffic = useCallback((info: IMihomoTrafficInfo | null) => {
     setUpload(info?.up ?? 0)
@@ -79,11 +61,17 @@ const FloatingApp: React.FC = () => {
           </button>
         </div>
         <div className="w-full overflow-hidden">
-          <div className="flex flex-col justify-center h-full w-full">
-            <h2 className="text-end floating-text whitespace-nowrap text-[12px] mr-2 font-bold">
+          <div data-tauri-drag-region className="flex flex-col justify-center h-full w-full">
+            <h2
+              data-tauri-drag-region
+              className="text-end floating-text whitespace-nowrap text-[12px] mr-2 font-bold"
+            >
               {calcTraffic(upload)}/s
             </h2>
-            <h2 className="text-end floating-text whitespace-nowrap text-[12px] mr-2 font-bold">
+            <h2
+              data-tauri-drag-region
+              className="text-end floating-text whitespace-nowrap text-[12px] mr-2 font-bold"
+            >
               {calcTraffic(download)}/s
             </h2>
           </div>

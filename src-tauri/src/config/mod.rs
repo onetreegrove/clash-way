@@ -472,6 +472,13 @@ impl ConfigState {
         Ok(Some(config))
     }
 
+    pub(crate) fn override_index(&self) -> Result<Value, String> {
+        Ok(self
+            .store
+            .get_if_present(ConfigKind::OverrideIndex)?
+            .unwrap_or_else(|| serde_json::json!({"items":[]})))
+    }
+
     pub(crate) fn profile_index(&self) -> Result<Value, String> {
         self.store.get(ConfigKind::ProfileIndex)
     }
@@ -540,8 +547,14 @@ pub fn get_profile_config(state: State<'_, ConfigState>) -> Result<Value, String
 }
 
 #[tauri::command]
-pub fn get_override_config(state: State<'_, ConfigState>) -> Result<Value, String> {
-    state.store.get(ConfigKind::OverrideIndex)
+pub fn get_override_config(
+    state: State<'_, ConfigState>,
+    profiles: State<'_, crate::profiles::ProfileState>,
+) -> Result<Value, String> {
+    profiles.editable_overrides(
+        state.store.get(ConfigKind::OverrideIndex)?,
+        state.profile_index()?["current"].as_str(),
+    )
 }
 
 pub(crate) fn public_mihomo_config(mut config: Value) -> Value {
@@ -561,18 +574,7 @@ fn reject_public_mihomo_secret(patch: &Value) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command]
-pub fn set_override_config(
-    app: AppHandle,
-    state: State<'_, ConfigState>,
-    config: Value,
-) -> Result<Value, String> {
-    let _command_lock = state.lock_mutations()?;
-    let config = state.store.set(ConfigKind::OverrideIndex, config)?;
-    app.emit("config://overrides-changed", config.clone())
-        .map_err(|error| format!("failed to emit override configuration change: {error}"))?;
-    Ok(config)
-}
+pub mod runtime;
 
 fn parse_yaml(contents: &str, path: &Path) -> Result<Value, String> {
     serde_yaml::from_str(contents)

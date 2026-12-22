@@ -1,14 +1,22 @@
-import { Button, Select, SelectItem, Switch } from '@heroui/react'
+import { Button, Select, SelectItem, Switch, Input } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { showFloatingWindow, closeFloatingWindow, quitApp } from '@renderer/platform/desktop'
+import { useState } from 'react'
+import useSWR from 'swr'
+import { useControledMihomoConfig } from '@renderer/hooks/use-controled-mihomo-config'
+import { applyRuntimeSettings } from '@renderer/platform/runtime'
+import { patchAppConfig as persist } from '@renderer/platform/config'
+import { loginItem, setWindowShortcut, quitApp } from '@renderer/platform/desktop'
 import { useTranslation } from 'react-i18next'
-import { IoOpenOutline, IoCloseOutline, IoExitOutline } from 'react-icons/io5'
+import { IoExitOutline } from 'react-icons/io5'
 import { toast } from '@renderer/components/base/toast'
 
 export default function RuntimeSettings(): React.JSX.Element {
   const { t } = useTranslation()
   const { appConfig, patchAppConfig } = useAppConfig()
+  const { data: autoStart, mutate, isValidating, error } = useSWR('loginItem', () => loginItem())
+  const [pending, setPending] = useState(false)
+  const { controledMihomoConfig: core } = useControledMihomoConfig()
   const run = (action: () => Promise<void>): void => {
     void action().catch((error: unknown) => toast.error(String(error)))
   }
@@ -39,19 +47,129 @@ export default function RuntimeSettings(): React.JSX.Element {
           <SelectItem key="light">{t('settings.theme.light', 'Light')}</SelectItem>
           <SelectItem key="dark">{t('settings.theme.dark', 'Dark')}</SelectItem>
         </Select>
+        <h2 className="font-semibold">{t('runtime.desktop', 'Desktop')}</h2>
         <Switch
-          isSelected={appConfig?.enableTrafficLogger ?? true}
-          onValueChange={(enabled) => void patchAppConfig({ enableTrafficLogger: enabled })}
+          isDisabled={isValidating || autoStart === undefined || pending}
+          isSelected={autoStart ?? false}
+          onValueChange={(enabled) =>
+            run(async () => {
+              setPending(true)
+              try {
+                await mutate(await loginItem(enabled), false)
+              } finally {
+                setPending(false)
+                void mutate()
+              }
+            })
+          }
         >
-          {t('settings.enableTrafficLogger', 'Traffic history')}
+          {t('settings.autoStart')}
         </Switch>
+        {error && (
+          <p role="alert" className="text-danger">
+            {String(error)}
+          </p>
+        )}
+        {(
+          [
+            ['widgetVisible', 'settings.showFloatingWindow', false],
+            ['widgetPassthrough', 'runtime.passthrough', false],
+            ['spinFloatingIcon', 'settings.spinFloatingIcon', true],
+            ['disableAnimations', 'settings.disableAnimations', false],
+            ['enableTrafficLogger', 'settings.enableTrafficLogger', true],
+            ['useHotReloadProfile', 'mihomo.hotReloadProfile.title', false],
+            ['autoCloseConnection', 'mihomo.autoCloseConnection', true]
+          ] as const
+        ).map(([key, label, fallback]) => (
+          <div key={key}>
+            <Switch
+              isSelected={appConfig?.[key] ?? fallback}
+              onValueChange={(value) => void patchAppConfig({ [key]: value })}
+            >
+              {t(
+                label,
+                label === 'runtime.passthrough' ? 'Pass clicks through the floating window' : label
+              )}
+            </Switch>
+          </div>
+        ))}
+        <Input
+          key={appConfig?.showWindowShortcut}
+          label={t('runtime.shortcut', 'Show window shortcut')}
+          placeholder="Command+Shift+K"
+          defaultValue={appConfig?.showWindowShortcut ?? ''}
+          onBlur={(event) => {
+            const previous = appConfig?.showWindowShortcut ?? ''
+            const next = event.target.value.trim()
+            if (next !== previous)
+              run(async () => {
+                await setWindowShortcut(next)
+                try {
+                  await persist({ showWindowShortcut: next })
+                } catch (e) {
+                  await setWindowShortcut(previous)
+                  throw e
+                }
+              })
+          }}
+        />
+        <h2 className="font-semibold">Mihomo</h2>
+        {(['ipv6', 'unified-delay', 'tcp-concurrent'] as const).map((key) => (
+          <div key={key}>
+            <Switch
+              isSelected={core?.[key] ?? false}
+              onValueChange={(value) =>
+                run(async () => {
+                  await applyRuntimeSettings({ [key]: value })
+                })
+              }
+            >
+              {key}
+            </Switch>
+          </div>
+        ))}
+        <Select
+          disallowEmptySelection
+          label={t('runtime.logLevel', 'Log level')}
+          selectedKeys={[core?.['log-level'] ?? 'info']}
+          onChange={(event) => {
+            const level = event.target.value as IMihomoConfig['log-level']
+            run(async () => {
+              await applyRuntimeSettings({ 'log-level': level })
+            })
+          }}
+        >
+          {['silent', 'error', 'warning', 'info', 'debug'].map((level) => (
+            <SelectItem key={level}>{level}</SelectItem>
+          ))}
+        </Select>
+        <Input
+          label={t('runtime.testUrl', 'Delay test URL')}
+          defaultValue={appConfig?.delayTestUrl ?? ''}
+          placeholder="https://www.gstatic.com/generate_204"
+          onBlur={(e) => {
+            const url = e.target.value.trim()
+            if (!url || /^https?:\/\//.test(url)) void patchAppConfig({ delayTestUrl: url })
+            else toast.error('HTTP(S) URL')
+          }}
+        />
+        {(['subscriptionTimeout', 'delayTestTimeout'] as const).map((key) => (
+          <Input
+            type="number"
+            key={key}
+            min={1000}
+            max={60000}
+            label={t('runtime.' + key, key) + ' (ms)'}
+            defaultValue={String(
+              appConfig?.[key] ?? (key === 'subscriptionTimeout' ? 30000 : 5000)
+            )}
+            onBlur={(event) => {
+              if (event.target.checkValidity() && event.target.value)
+                void patchAppConfig({ [key]: Number(event.target.value) })
+            }}
+          />
+        ))}
         <div className="flex flex-wrap gap-2">
-          <Button startContent={<IoOpenOutline />} onPress={() => run(showFloatingWindow)}>
-            {t('settings.showFloating', 'Show floating window')}
-          </Button>
-          <Button startContent={<IoCloseOutline />} onPress={() => run(closeFloatingWindow)}>
-            {t('settings.hideFloating', 'Hide floating window')}
-          </Button>
           <Button startContent={<IoExitOutline />} onPress={() => run(quitApp)}>
             {t('common.quit', 'Quit')}
           </Button>

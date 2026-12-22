@@ -1472,6 +1472,47 @@ mod tests {
     }
 
     #[test]
+    fn hyphenated_sources_preserve_explicit_skip_and_migrate_linked_files() {
+        for name in ["mihomo-party", "clash-party"] {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path().join("home");
+            let source = legacy_root(&home, name);
+            let target = dir.path().join("target");
+            for sub in ["override", "rules"] {
+                fs::create_dir_all(source.join(sub)).unwrap();
+            }
+            fs::write(
+                source.join("override.yaml"),
+                "items: [{id: g, ext: yaml, global: true}]",
+            )
+            .unwrap();
+            fs::write(source.join("override/g.yaml"), "ipv6: true").unwrap();
+            fs::write(source.join("rules/p.yaml"), "prepend: ['DOMAIN,x,DIRECT']").unwrap();
+            let service = LegacyMigrationState::new(target.clone(), home.clone()).unwrap();
+            service.migration.skip().unwrap();
+            let reopened = LegacyMigrationState::new(target, home.clone()).unwrap();
+            assert_eq!(
+                reopened.migration.get_state().unwrap().decision,
+                MigrationDecision::Skipped
+            );
+            let dest = dir.path().join("import");
+            let migration = LegacyMigration::new(dest.clone(), home);
+            assert_eq!(
+                migration.run(&source).unwrap().status,
+                MigrationStatus::Completed
+            );
+            assert_eq!(
+                fs::read(dest.join("overrides/g.yaml")).unwrap(),
+                fs::read(source.join("override/g.yaml")).unwrap()
+            );
+            assert_eq!(
+                fs::read(dest.join("rules/p.yaml")).unwrap(),
+                fs::read(source.join("rules/p.yaml")).unwrap()
+            );
+        }
+    }
+
+    #[test]
     fn reoffers_missed_electron_source_and_preserves_user_edits() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");

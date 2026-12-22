@@ -4,12 +4,17 @@ import { describe, expect, it, vi } from 'vitest'
 const { invokeCommand } = vi.hoisted(() => ({ invokeCommand: vi.fn().mockResolvedValue({}) }))
 vi.mock('./tauri', () => ({ invokeCommand, listenToEvent: vi.fn() }))
 
+import { saveSystemProxySettings } from './system-proxy'
 import * as desktop from './desktop'
 import * as core from './core'
 import * as migration from './migration'
 
 describe('startup and desktop registration contract', () => {
   it('registers the commands actually invoked by the public wrappers', async () => {
+    await saveSystemProxySettings({ enable: false, mode: 'manual' })
+    await desktop.loginItem()
+    await desktop.setWidgetPassthrough(false)
+    await desktop.setWindowShortcut('')
     await desktop.setNativeTheme('system')
     await desktop.showMainWindow()
     await desktop.closeMainWindow()

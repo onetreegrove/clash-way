@@ -7,7 +7,8 @@ import PacEditorModal from '@renderer/components/sysproxy/pac-editor-modal'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { platform } from '@renderer/utils/init'
 import { openUWPTool } from '@renderer/utils/ipc'
-import { applySystemProxy } from '@renderer/platform/system-proxy'
+import { saveSystemProxySettings } from '@renderer/platform/system-proxy'
+import { useSystemProxyState } from '@renderer/hooks/use-system-proxy-state'
 import {
   reconcileSystemProxyForm,
   systemProxyFormValues
@@ -67,6 +68,8 @@ const Sysproxy: React.FC = () => {
   const { t } = useTranslation()
   const { appConfig } = useAppConfig()
   const sysProxy = appConfig?.sysProxy
+  const actual = useSystemProxyState()
+  const [saving, setSaving] = useState(false)
   const [changed, setChanged] = useState(false)
   const changedRef = useRef(false)
   const [values, originSetValues] = useState(() =>
@@ -111,14 +114,17 @@ const Sysproxy: React.FC = () => {
 
   const onSave = async (): Promise<void> => {
     try {
-      await applySystemProxy({ ...values, enable: true })
-      originSetValues({ ...values, enable: true })
+      setSaving(true)
+      const committed = await saveSystemProxySettings(values)
+      originSetValues({ ...values, enable: committed.enabled })
       changedRef.current = false
       setChanged(false)
     } catch (e) {
       changedRef.current = true
       setChanged(true)
       showErrorSync(e, t('common.error.sysproxySetupFailed'))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -127,12 +133,27 @@ const Sysproxy: React.FC = () => {
       title={t('sysproxy.title')}
       header={
         changed && (
-          <Button color="primary" className="app-nodrag" size="sm" onPress={onSave}>
+          <Button
+            color="primary"
+            className="app-nodrag"
+            isLoading={saving}
+            size="sm"
+            onPress={onSave}
+          >
             {t('common.save')}
           </Button>
         )
       }
     >
+      <p role="status" className="px-4 pt-3 text-sm">
+        {actual
+          ? actual.recovering
+            ? t('runtime.recovering', 'Restoring proxy')
+            : actual.enabled
+              ? 'ON · ' + actual.services.join(', ')
+              : 'OFF'
+          : '—'}
+      </p>
       {openPacEditor && (
         <PacEditorModal
           script={values.pacScript || defaultPacScript}

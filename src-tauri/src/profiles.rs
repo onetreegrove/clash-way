@@ -1,3 +1,4 @@
+mod overrides;
 mod subscription;
 use crate::{
     config::{merge_mihomo_values, ConfigState},
@@ -346,27 +347,65 @@ impl ProfileState {
     }
 
     fn runtime_config(&self, config: &ConfigState, index: &Value) -> Result<Value, String> {
-        self.runtime_config_from_profile(config, selected_profile_yaml(self, index)?)
+        self.compose(
+            index,
+            config.controlled_mihomo_config()?,
+            &config.app_config()?,
+            &config.override_index()?,
+        )
     }
 
-    fn runtime_config_from_profile(
+    pub(crate) fn compose(
         &self,
-        config: &ConfigState,
-        profile: Value,
+        index: &Value,
+        controlled: Value,
+        app: &Value,
+        overrides: &Value,
     ) -> Result<Value, String> {
-        let controlled = config.controlled_mihomo_config()?;
-        self.runtime_config_from_profile_with_controlled(profile, controlled)
+        let selected = index["current"]
+            .as_str()
+            .map(|id| profile_item(index, id))
+            .transpose()?;
+        self.compose_profile(
+            selected_profile_yaml(self, index)?,
+            selected,
+            controlled,
+            app,
+            overrides,
+        )
     }
 
-    fn runtime_config_from_profile_with_controlled(
+    fn compose_profile(
         &self,
         mut profile: Value,
-        controlled: Value,
+        selected: Option<&Value>,
+        mut controlled: Value,
+        app: &Value,
+        overrides: &Value,
     ) -> Result<Value, String> {
         if let Some(base) = self.read_base_yaml_override()? {
             profile = merge_mihomo_values(profile, base)?;
         }
-        merge_mihomo_values(profile, controlled)
+        self.apply_overrides(&mut profile, overrides, selected)?;
+        strip_runtime_owned_fields(&mut profile);
+        let fields = controlled
+            .as_object_mut()
+            .ok_or("Mihomo configuration patch must be a JSON object")?;
+        if app["controlDns"] == false {
+            fields.remove("dns");
+            fields.remove("hosts");
+        }
+        if app["controlSniff"] == false {
+            fields.remove("sniffer");
+        }
+        let mut runtime = merge_mihomo_values(profile, controlled)?;
+        if app["controlDns"] == false
+            && runtime["dns"]["enable"] != true
+            && runtime["tun"].is_object()
+        {
+            runtime["tun"]["dns-hijack"] = serde_json::json!([]);
+        }
+        Ok(runtime)
     }
 
     pub(crate) fn selected_runtime_config(&self, config: &ConfigState) -> Result<Value, String> {
@@ -379,8 +418,12 @@ impl ProfileState {
         config: &ConfigState,
         candidate: Value,
     ) -> Result<Value, String> {
-        let profile = selected_profile_yaml(self, &config.profile_index()?)?;
-        self.runtime_config_from_profile_with_controlled(profile, candidate)
+        self.compose(
+            &config.profile_index()?,
+            candidate,
+            &config.app_config()?,
+            &config.override_index()?,
+        )
     }
 
     #[allow(dead_code)] // Establishes the Task 3 lock order before its transaction is wired.
@@ -572,7 +615,13 @@ impl ProfileState {
         }
 
         let profile = parse_profile_yaml(content, id)?;
-        let candidate = self.runtime_config_from_profile(config, profile.clone())?;
+        let candidate = self.compose_profile(
+            profile.clone(),
+            Some(profile_item(&index, id)?),
+            config.controlled_mihomo_config()?,
+            &config.app_config()?,
+            &config.override_index()?,
+        )?;
         let app_config = config.app_config()?;
         let running = core.is_running().await?;
         let hot_reload = app_config
@@ -711,10 +760,17 @@ impl ProfileState {
         core: &CoreState,
         content: &str,
         id: &str,
+        index: &Value,
     ) -> Result<(), String> {
         let profile = parse_profile_yaml(content, id)?;
         let candidate = core
-            .stage_runtime_config(self.runtime_config_from_profile(config, profile)?)
+            .stage_runtime_config(self.compose_profile(
+                profile,
+                Some(profile_item(index, id)?),
+                config.controlled_mihomo_config()?,
+                &config.app_config()?,
+                &config.override_index()?,
+            )?)
             .await?;
         core.discard_staged_runtime_config(&candidate);
         Ok(())
@@ -761,7 +817,8 @@ impl ProfileState {
                 .insert("current".into(), Value::String(id.clone()));
         }
         if select_new_profile || remote {
-            self.validate_candidate(config, core, &content, &id).await?;
+            self.validate_candidate(config, core, &content, &id, &next_index)
+                .await?;
         }
         let serialized_profile = serialize_profile_yaml(parse_profile_yaml(&content, &id)?, &id)?;
         let staged = self.stage_profile(&id, &content)?;
@@ -942,7 +999,7 @@ impl ProfileState {
         Self::update_index(config, next_index)
     }
 
-    fn update_profile_metadata(
+    fn metadata_candidate(
         &self,
         config: &ConfigState,
         mut item: Map<String, Value>,
@@ -978,7 +1035,15 @@ impl ProfileState {
             .expect("profile existence was checked");
         items[position] = Value::Object(item);
         validate_profile_index(&index)?;
-        Self::update_index(config, index)
+        Ok(index)
+    }
+
+    fn update_profile_metadata(
+        &self,
+        config: &ConfigState,
+        item: Map<String, Value>,
+    ) -> Result<Value, String> {
+        Self::update_index(config, self.metadata_candidate(config, item)?)
     }
 }
 
@@ -1198,6 +1263,7 @@ fn strip_runtime_owned_fields(value: &mut Value) {
     for key in [
         "external-controller",
         "external-controller-pipe",
+        "external-controller-tls",
         "external-controller-unix",
         "secret",
         "external-ui",
@@ -1314,6 +1380,20 @@ pub async fn add_profile_item(
 }
 
 #[tauri::command]
+pub async fn download_override(
+    config: State<'_, ConfigState>,
+    url: String,
+) -> Result<String, String> {
+    let mut item = Map::new();
+    item.insert("url".into(), url.into());
+    let content = subscription::fetch_text(&mut item, &config).await?;
+    if content.len() > 1024 * 1024 {
+        return Err("Override exceeds 1 MiB".into());
+    }
+    Ok(content)
+}
+
+#[tauri::command]
 pub async fn refresh_profile_item(
     app: AppHandle,
     config: State<'_, ConfigState>,
@@ -1330,6 +1410,7 @@ pub async fn refresh_profile_item(
 #[tauri::command]
 pub async fn update_profile_item(
     app: AppHandle,
+    core: State<'_, CoreState>,
     config: State<'_, ConfigState>,
     state: State<'_, ProfileState>,
     item: Value,
@@ -1343,7 +1424,20 @@ pub async fn update_profile_item(
     if item.get("type").and_then(Value::as_str) == Some("remote") {
         subscription::url(&item)?;
     }
-    let index = state.update_profile_metadata(&config, item)?;
+    let previous = config.profile_index()?;
+    let next = state.metadata_candidate(&config, item)?;
+    let changed = if let Some(id) = previous["current"].as_str() {
+        profile_item(&previous, id)?["override"] != profile_item(&next, id)?["override"]
+    } else {
+        false
+    };
+    let index = if changed {
+        state
+            .activate_profile_selection_locked(previous, next, &config, &core)
+            .await?
+    } else {
+        ProfileState::update_index(&config, next)?
+    };
     app.emit("config://profiles-changed", index.clone())
         .map_err(|error| format!("failed to emit profile configuration change: {error}"))?;
     Ok(index)
@@ -1709,6 +1803,30 @@ PY
         let persisted = config.controlled_mihomo_config().unwrap();
         assert_eq!(persisted["mode"], "direct");
         assert_eq!(persisted["tun"]["enable"], false);
+    }
+
+    #[test]
+    fn disabled_sections_preserve_profile_and_overrides_cannot_replace_managed_fields() {
+        let root = tempfile::tempdir().unwrap();
+        let profiles = ProfileState::new(root.path().into());
+        let original = json!({"dns":{"enable":false},"sniffer":{"enable":false}});
+        let controlled = json!({"dns":{"enable":true},"sniffer":{"enable":true},"tun":{"enable":false,"dns-hijack":["any:53"]}});
+        let catalog = json!({"items":[{"id":"a","global":true,"ext":"yaml","file":"secret: bad\nexternal-ui: hidden\ntun: {enable: true}"}]});
+        let runtime = profiles
+            .compose_profile(
+                original,
+                None,
+                controlled,
+                &json!({"controlDns":false,"controlSniff":false}),
+                &catalog,
+            )
+            .unwrap();
+        assert_eq!(runtime["dns"]["enable"], false);
+        assert_eq!(runtime["sniffer"]["enable"], false);
+        assert_eq!(runtime["tun"]["dns-hijack"], json!([]));
+        assert_eq!(runtime["tun"]["enable"], false);
+        assert!(runtime.get("external-ui").is_none());
+        assert!(runtime.get("secret").is_none());
     }
 
     #[test]
