@@ -1,8 +1,43 @@
 # Clash Way
 
-Clash Party / Mihomo Party 的 macOS Tauri 2 迁移项目。使用 React 19、TypeScript、HeroUI、Rust 和 Mihomo sidecar，支持 macOS 13+ 的 Apple Silicon 与 Intel。
+Clash Party / Mihomo Party 的 Tauri 2 迁移项目。使用 React 19、TypeScript、HeroUI、Rust 和 Mihomo sidecar。macOS 13+ 支持 Apple Silicon 与 Intel。Windows 基础版面向 Windows 10/11 x64，原生验收状态以 Windows x64 工作流为准。
 
-## 开发环境
+## Windows x64 基础版
+
+使用普通用户权限运行。可管理订阅、节点、规则、连接、日志、流量、系统代理和 PAC。左键点击托盘图标可恢复主窗口，右键菜单可切换代理或退出。关闭主窗口只会隐藏窗口。
+
+Windows 暂不提供 TUN、Sub-Store、旧版数据迁移或应用内更新。运行配置会在合并订阅和覆写后强制关闭 TUN。仅使用当前用户的 WinINet 局域网代理设置，未接管 WinHTTP 或独立拨号连接。退出时恢复仍属于本次会话的设置。若强制结束应用，系统代理可能在下次启动恢复前仍指向本机。
+
+如果拿到的是 Windows x64 测试 ZIP，请先确认系统已安装 WebView2 Runtime，再完整解压并运行 `Clash Way.exe`。保留同目录的 `mihomo.exe` 和 `WebView2Loader.dll`。配置保存在 `%APPDATA%\com.clash-way.app`。首次启动默认使用混合端口 `7890`，请先退出占用该端口的其他代理软件。
+
+### Windows 开发与构建
+
+安装 Visual Studio 2022 Build Tools 的 C++ 桌面开发组件和 Windows SDK、WebView2 Runtime、Rust stable MSVC x64、Node.js 22.12+ 与 pnpm 10.27.0。使用 PowerShell 在项目根目录运行以下命令。
+
+```powershell
+pnpm install --frozen-lockfile
+./scripts/download-mihomo-windows.ps1
+pnpm tauri dev
+```
+
+下载脚本校验官方 Mihomo 1.18.9 amd64-compatible 压缩包和可执行文件的 SHA-256。Tauri 将该文件复制为主程序旁的 `mihomo.exe`，应用在启动前再次校验。退出开发程序后可运行检查并构建当前用户安装包。
+
+```powershell
+pnpm check
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+pnpm tauri build --bundles nsis
+```
+
+安装包位于 `src-tauri/target/release/bundle/nsis/`。推送分支、提交 PR 或手动运行 [Windows x64 工作流](.github/workflows/windows.yml) 会执行 Windows 原生测试，验证手动代理、PAC 切换、回滚及重启恢复，再静默安装并检查本地 Controller、HTTP 和 SOCKS5 转发、TUN 关闭状态及子进程退出。通过后上传未签名的 `clash-way-windows-x64` 测试包，保留 14 天。真实代理写入测试仅在临时 GitHub 托管环境运行。
+
+### Windows 手动验收
+
+1. 建议使用干净的测试账户。记录原有的手动代理、绕过列表、PAC 和自动检测设置。
+2. 导入测试订阅并刷新，切换节点和规则，查看连接与日志。确认界面没有 TUN 入口，运行配置中 `tun.enable` 为 `false`。
+3. 依次启用手动代理和 PAC，确认实际请求经过所选节点。关闭代理后核对原有设置。代理开启期间从系统设置切换到其他代理，确认退出应用不会覆盖新的代理地址。
+4. 测试窗口隐藏、托盘恢复、悬浮窗拖动与穿透、快捷键和正常退出，检查 Mihomo 无残留。强制结束测试进程后，重新启动应用并关闭代理，核对最初的系统设置。
+
+## macOS 开发环境
 
 - macOS 13+、Xcode Command Line Tools。
 - Node.js 22.12+、pnpm 10.27.0。
@@ -20,7 +55,7 @@ pnpm tauri dev
 
 `pnpm dev` 只启动 Vite；真实命令、系统代理和 TUN 需要 Tauri 宿主。不要将浏览器中的 mock 测试结果视为原生网络功能验收。
 
-## 检查与构建
+## macOS 检查与构建
 
 ```sh
 pnpm check
@@ -46,7 +81,7 @@ Sub-Store 使用随包附带的 Node.js 22 和固定版本的前后端，仅绑�
 
 仅包含应用设置、受控内核配置、订阅文件及覆写。流量历史、运行态、独立 Sub-Store 工作目录和系统授权不在备份内。恢复前关闭系统代理并停止内核。应用会验证归档和候选配置，保留写入前的回滚记录，成功后退出。重新打开后请复核系统代理、TUN 和脚本信任设置。
 
-## 发布和更新
+## macOS 发布和更新
 
 正式构建只从版本号匹配的 v* 标签执行。可推送标签，或在 Release 工作流中选中该标签并填写同名 tag。两种方式均只创建 GitHub Release 草稿，需人工发布为最新正式版本后才可更新。正式构建缺少凭据时会失败。
 

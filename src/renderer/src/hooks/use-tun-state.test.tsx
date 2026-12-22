@@ -16,6 +16,7 @@ vi.mock('@renderer/platform/tun', () => ({
   listenTunError
 }))
 
+import { applyAppInfo } from '@renderer/utils/init'
 import { useTunState } from './use-tun-state'
 
 const initialState: TunState = {
@@ -36,6 +37,18 @@ afterEach(() => {
 })
 
 describe('useTunState', () => {
+  it('does not request or subscribe to TUN on Windows', () => {
+    applyAppInfo({ platform: 'win32', version: '1.9.6' })
+    try {
+      render(<Probe />)
+      expect(getTunState).not.toHaveBeenCalled()
+      expect(listenTunState).not.toHaveBeenCalled()
+      expect(listenTunError).not.toHaveBeenCalled()
+    } finally {
+      applyAppInfo({ platform: 'darwin', version: '1.9.6' })
+    }
+  })
+
   it('loads the authoritative state and applies committed state events', async () => {
     let stateHandler: ((state: TunState) => void) | undefined
     getTunState.mockResolvedValueOnce(initialState)

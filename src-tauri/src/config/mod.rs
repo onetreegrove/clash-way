@@ -253,6 +253,7 @@ pub struct ConfigState {
     mihomo_revision: AtomicU64,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CompositeConfigCommit {
     pub(crate) mihomo_config: Value,
@@ -261,12 +262,14 @@ pub(crate) struct CompositeConfigCommit {
     pub(crate) app_revision: u64,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ConfigPersistenceError {
     pub(crate) message: String,
     pub(crate) uncertain: bool,
 }
 
+#[cfg(any(test, target_os = "macos"))]
 impl ConfigPersistenceError {
     fn certain(message: impl Into<String>) -> Self {
         Self {
@@ -276,12 +279,14 @@ impl ConfigPersistenceError {
     }
 }
 
+#[cfg(any(test, target_os = "macos"))]
 impl std::fmt::Display for ConfigPersistenceError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(&self.message)
     }
 }
 
+#[cfg(any(test, target_os = "macos"))]
 impl std::error::Error for ConfigPersistenceError {}
 
 impl ConfigState {
@@ -321,6 +326,7 @@ impl ConfigState {
         Ok((config, self.mihomo_revision.load(Ordering::SeqCst)))
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn controlled_mihomo_config_if_present(&self) -> Result<Option<Value>, String> {
         let _command_lock = self.lock_mutations()?;
         self.store.get_if_present(ConfigKind::Mihomo)
@@ -369,6 +375,7 @@ impl ConfigState {
     /// Commits the controlled Mihomo candidate and optional app-level DNS
     /// preference under one synchronous mutation lock. Revisions advance only
     /// after every requested file write has completed.
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn set_controlled_mihomo_and_auto_dns_if_revisions(
         &self,
         candidate: Value,

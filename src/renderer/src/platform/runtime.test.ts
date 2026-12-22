@@ -9,9 +9,9 @@ import {
   downloadOverride
 } from './runtime'
 import rust from '../../../../src-tauri/src/lib.rs?raw'
-import { availableCards } from './features'
+import { cardAvailable } from './features'
 import routes from '../routes/index.tsx?raw'
-import { getSiderCardRoute } from '../utils/sider'
+import { getSiderCardRoute, SIDER_CARD_KEYS } from '../utils/sider'
 
 vi.mock('./tauri', () => ({ invokeCommand: vi.fn() }))
 
@@ -40,6 +40,7 @@ describe('P1 runtime commands', () => {
     ])
   })
   it('routes enabled sidebar cards', () => {
-    for (const card of availableCards) expect(routes).toContain("'" + getSiderCardRoute(card) + "'")
+    for (const card of SIDER_CARD_KEYS.filter(cardAvailable))
+      expect(routes).toContain("'" + getSiderCardRoute(card) + "'")
   })
 })

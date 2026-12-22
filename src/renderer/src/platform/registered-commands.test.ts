@@ -35,8 +35,10 @@ describe('startup and desktop registration contract', () => {
     await migration.runLegacyMigration('/legacy')
     await migration.skipLegacyMigration()
 
-    const handler = rust.match(/tauri::generate_handler!\[([\s\S]*?)\]/)?.[1]
+    const handler = rust.match(/tauri::generate_handler!\[([\s\S]*?)\]\)/)?.[1]
     expect(handler).toBeDefined()
+    expect(handler).toMatch(/#\[cfg\(windows\)\]\s+windows::recover_windows_on_webview_ready/)
+    expect(handler).toMatch(/#\[cfg\(target_os = "macos"\)\]\s+tun::commands::set_tun_enabled/)
     const registered = new Set(
       Array.from((handler ?? '').matchAll(/::(\w+)\s*,?/g), (match) => match[1])
     )

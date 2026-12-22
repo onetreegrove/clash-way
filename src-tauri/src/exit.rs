@@ -1,8 +1,8 @@
-use crate::{
-    core::CoreState,
-    sys::SystemProxyState,
-    tun::{client::ProductionTunLauncher, commands::TunCommandState, dns::DnsOwnershipState},
+#[cfg(target_os = "macos")]
+use crate::tun::{
+    client::ProductionTunLauncher, commands::TunCommandState, dns::DnsOwnershipState,
 };
+use crate::{core::CoreState, sys::SystemProxyState};
 use futures_util::future::{BoxFuture, FutureExt, Shared};
 use std::{
     sync::{
@@ -66,10 +66,12 @@ impl ExitCoordinator {
             }
             Err(_) => {
                 log::error!("application shutdown cleanup exceeded {} second deadline; forcing supervisor shutdown", HARD_DEADLINE.as_secs());
+                #[cfg(target_os = "macos")]
                 let launcher = app
                     .state::<std::sync::Arc<ProductionTunLauncher>>()
                     .inner()
                     .clone();
+                #[cfg(target_os = "macos")]
                 if let Err(error) =
                     tokio::time::timeout(Duration::from_secs(2), launcher.shutdown()).await
                 {
@@ -85,12 +87,16 @@ impl ExitCoordinator {
 
 async fn cleanup(app: AppHandle) -> Result<(), String> {
     let core = app.state::<CoreState>();
+    #[cfg(target_os = "macos")]
     let tun = app.state::<TunCommandState>();
     let proxy = app.state::<SystemProxyState>();
+    #[cfg(target_os = "macos")]
     let dns = app.state::<DnsOwnershipState>();
+    #[cfg(target_os = "macos")]
     let launcher = app.state::<std::sync::Arc<ProductionTunLauncher>>();
 
     core.begin_shutdown();
+    #[cfg(target_os = "macos")]
     tun.begin_shutdown();
     proxy.begin_shutdown();
     app.state::<crate::substore::Service>().stop().await;
@@ -102,9 +108,11 @@ async fn cleanup(app: AppHandle) -> Result<(), String> {
     if let Err(error) = core.shutdown_operation().await {
         errors.push(format!("Core stop failed: {error}"));
     }
+    #[cfg(target_os = "macos")]
     if let Err(error) = dns.restore().await {
         errors.push(format!("owned DNS restore failed: {error}"));
     }
+    #[cfg(target_os = "macos")]
     if let Err(error) = launcher.shutdown().await {
         errors.push(format!("TUN supervisor shutdown failed: {error}"));
     }

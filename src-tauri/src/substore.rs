@@ -1,5 +1,7 @@
 use crate::{config::ConfigState, core::CoreState, network::bounded};
-use serde_json::{json, Value};
+#[cfg(target_os = "macos")]
+use serde_json::json;
+use serde_json::Value;
 use std::{net::TcpListener, process::Stdio, time::Duration};
 use tauri::{AppHandle, Manager};
 use tokio::{
@@ -124,7 +126,8 @@ impl Service {
         app: &AppHandle,
         slot: &'a mut Option<Running>,
     ) -> Result<&'a Running, String> {
-        if app.state::<CoreState>().is_closing()
+        if cfg!(windows)
+            || app.state::<CoreState>().is_closing()
             || app.state::<ConfigState>().app_config()?["useSubStore"] == false
         {
             return Err("Sub-Store disabled".into());
@@ -150,6 +153,7 @@ pub async fn stop_substore(app: AppHandle) {
     app.state::<Service>().stop().await;
 }
 
+#[cfg(target_os = "macos")]
 #[tauri::command]
 pub async fn open_substore(app: AppHandle) -> Result<Value, String> {
     let service = app.state::<Service>();

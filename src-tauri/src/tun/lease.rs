@@ -27,15 +27,7 @@ const LIFECYCLE_FAILED_EXIT: i32 = 75;
 const ENDPOINT_UNAVAILABLE_EXIT: i32 = 76;
 const UNTRUSTED_LEASE_EXIT: i32 = 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LeaseFailureKind {
-    PermissionDenied,
-    ValidationFailed,
-    EarlyExit,
-    SpawnFailed,
-    LifecycleFailed,
-    EndpointUnavailable,
-}
+pub(crate) use crate::core::LeaseFailureKind;
 
 impl LeaseFailureKind {
     fn from_error_code(code: ErrorCode) -> Self {

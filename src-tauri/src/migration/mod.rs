@@ -912,24 +912,24 @@ impl LegacyMigration {
         atomic_write(&self.state_path(), &contents)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn fail_activation_after_first_file_for_test(&self) {
         self.fail_activation_after_first_file
             .store(true, Ordering::SeqCst);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn fail_next_completed_state_write_for_test(&self) {
         self.fail_next_completed_state_write
             .store(true, Ordering::SeqCst);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn fail_next_state_write_for_test(&self) {
         self.fail_next_state_write.store(true, Ordering::SeqCst);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn create_external_target_before_activation_for_test(&self, path: &str, contents: &[u8]) {
         *self.external_target_before_activation.lock().unwrap() =
             Some((PathBuf::from(path), contents.to_vec()));
@@ -1069,6 +1069,10 @@ pub fn run_legacy_migration(
 }
 
 pub fn discover_legacy_data_at(home: &Path) -> Result<Vec<PathBuf>, String> {
+    // The legacy activation journal requires Unix file identity.
+    if cfg!(windows) {
+        return Ok(Vec::new());
+    }
     let application_support = home.join("Library/Application Support");
     let mut roots = Vec::new();
     for app_name in LEGACY_APP_NAMES {
@@ -1418,6 +1422,14 @@ fn atomic_write(destination: &Path, contents: &[u8]) -> Result<(), String> {
     result
 }
 
+// Windows cannot open directories with File::open. The temporary file has
+// already been flushed before its atomic replacement.
+#[cfg(windows)]
+fn sync_parent_directory(_: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(unix)]
 fn sync_parent_directory(path: &Path) -> Result<(), String> {
     let parent = path
         .parent()
@@ -1443,7 +1455,7 @@ fn next_sequence() -> u64 {
     TEMPORARY_SEQUENCE.fetch_add(1, Ordering::Relaxed)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::{
         discover_legacy_data_at, LegacyMigration, LegacyMigrationState, MigrationDecision,

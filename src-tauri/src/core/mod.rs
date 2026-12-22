@@ -1,4 +1,8 @@
+// Windows shares the lifecycle error types without constructing lease failures.
+#[cfg_attr(windows, allow(dead_code))]
+mod privileged;
 use crate::config::ConfigState;
+pub(crate) use privileged::{LeaseFailureKind, SupervisorReloadError};
 use serde::Serialize;
 use serde_json::Value;
 #[cfg(test)]
@@ -28,9 +32,9 @@ const HEALTH_ATTEMPTS: usize = 20;
 const HEALTH_DELAY: Duration = Duration::from_millis(100);
 const VALIDATION_TIMEOUT: Duration = Duration::from_secs(2);
 const PROCESS_TERM_TIMEOUT: Duration = Duration::from_millis(500);
-#[cfg(not(test))]
+#[cfg(all(target_os = "macos", not(test)))]
 const PRIVILEGED_LEASE_STOP_TIMEOUT: Duration = Duration::from_secs(15);
-#[cfg(test)]
+#[cfg(all(target_os = "macos", test))]
 const PRIVILEGED_LEASE_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const START_ATTEMPTS: usize = 3;
 const MAX_UNEXPECTED_RESTARTS: u8 = 3;
@@ -123,7 +127,7 @@ enum RestartLockedError {
     Stop(String),
     Start {
         message: String,
-        lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+        lease_failure: Option<LeaseFailureKind>,
         cleanup_uncertain: bool,
     },
 }
@@ -135,7 +139,7 @@ impl RestartLockedError {
         }
     }
 
-    fn lease_failure(&self) -> Option<crate::tun::lease::LeaseFailureKind> {
+    fn lease_failure(&self) -> Option<LeaseFailureKind> {
         match self {
             Self::Stop(_) => None,
             Self::Start { lease_failure, .. } => *lease_failure,
@@ -169,11 +173,11 @@ impl std::fmt::Debug for DelayedRestartTransaction {
 pub(crate) enum DelayedRestartBeginError {
     Restored {
         message: String,
-        lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+        lease_failure: Option<LeaseFailureKind>,
     },
     Uncertain {
         message: String,
-        lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+        lease_failure: Option<LeaseFailureKind>,
     },
 }
 
@@ -185,10 +189,7 @@ impl DelayedRestartBeginError {
         }
     }
 
-    fn uncertain(
-        message: impl Into<String>,
-        lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
-    ) -> Self {
+    fn uncertain(message: impl Into<String>, lease_failure: Option<LeaseFailureKind>) -> Self {
         Self::Uncertain {
             message: message.into(),
             lease_failure,
@@ -200,11 +201,11 @@ impl DelayedRestartBeginError {
 pub(crate) enum ApplyRuntimeBeginError {
     Restored {
         message: String,
-        lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+        lease_failure: Option<LeaseFailureKind>,
     },
     Uncertain {
         message: String,
-        lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+        lease_failure: Option<LeaseFailureKind>,
     },
 }
 
@@ -242,7 +243,7 @@ impl From<DelayedRestartBeginError> for ApplyRuntimeBeginError {
 pub(crate) struct DelayedRestartRollbackError {
     pub(crate) message: String,
     pub(crate) uncertain: bool,
-    pub(crate) lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+    pub(crate) lease_failure: Option<LeaseFailureKind>,
     pub(crate) snapshot: Box<CoreSnapshot>,
 }
 
@@ -298,19 +299,19 @@ enum CoreChildKind {
 
 pub(crate) type PrivilegedLaunchFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Child, PrivilegedLaunchError>> + Send + 'a>>;
-pub(crate) type PrivilegedReloadFuture<'a> = Pin<
-    Box<dyn Future<Output = Result<u64, crate::tun::client::SupervisorReloadError>> + Send + 'a>,
->;
+pub(crate) type PrivilegedReloadFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<u64, SupervisorReloadError>> + Send + 'a>>;
 
 #[derive(Debug)]
 pub(crate) struct PrivilegedLaunchError {
-    lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+    lease_failure: Option<LeaseFailureKind>,
     message: String,
 }
 
 impl PrivilegedLaunchError {
+    #[cfg(target_os = "macos")]
     pub(crate) fn from_lease_failure(
-        failure: crate::tun::lease::LeaseFailureKind,
+        failure: LeaseFailureKind,
         message: impl Into<String>,
     ) -> Self {
         Self {
@@ -320,9 +321,10 @@ impl PrivilegedLaunchError {
     }
 
     fn is_endpoint_unavailable(&self) -> bool {
-        self.lease_failure == Some(crate::tun::lease::LeaseFailureKind::EndpointUnavailable)
+        self.lease_failure == Some(LeaseFailureKind::EndpointUnavailable)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn is_typed_lease_failure(&self) -> bool {
         self.lease_failure.is_some()
     }
@@ -354,7 +356,7 @@ pub(crate) trait PrivilegedCoreLauncher: Send + Sync {
 
     fn reload<'a>(&'a self, _config: String) -> PrivilegedReloadFuture<'a> {
         Box::pin(async {
-            Err(crate::tun::client::SupervisorReloadError::Rejected(
+            Err(SupervisorReloadError::Rejected(
                 "the privileged launcher does not support supervisor reload".into(),
             ))
         })
@@ -374,7 +376,7 @@ struct CoreInner {
 
 #[derive(Clone, Copy, Debug, Default)]
 struct CoreStartFailure {
-    lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+    lease_failure: Option<LeaseFailureKind>,
     cleanup_uncertain: bool,
 }
 
@@ -409,7 +411,7 @@ pub struct CoreState {
 }
 
 impl CoreState {
-    fn new(
+    pub(crate) fn new(
         data_root: PathBuf,
         sidecar_path: PathBuf,
         app_handle: Option<AppHandle>,
@@ -466,7 +468,7 @@ impl CoreState {
         self.closing.load(Ordering::SeqCst)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn runtime_config_path(&self) -> PathBuf {
         self.runtime_config_path.clone()
     }
@@ -578,7 +580,7 @@ impl CoreState {
         Ok(config)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn start(&self, config_state: &ConfigState) -> Result<(), String> {
         if self.is_running().await? {
             return Ok(());
@@ -590,7 +592,7 @@ impl CoreState {
         self.start_with_config(config).await
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn fail_config_read(&self, error: String) -> Result<(), String> {
         let mut inner = self.inner.lock().await;
         if inner.status != CoreStatus::Running {
@@ -862,6 +864,8 @@ impl CoreState {
             .kill_on_drop(true)
             .spawn()
             .map_err(|error| format!("failed to spawn packaged Mihomo sidecar: {error}"))?;
+        #[cfg(windows)]
+        crate::windows::track_core(&child)?;
         Ok((child, CoreChildKind::Direct))
     }
     async fn attach_attempt_child(
@@ -905,7 +909,7 @@ impl CoreState {
     async fn record_start_failure(
         &self,
         generation: u64,
-        lease_failure: Option<crate::tun::lease::LeaseFailureKind>,
+        lease_failure: Option<LeaseFailureKind>,
         cleanup_uncertain: bool,
     ) {
         let mut inner = self.inner.lock().await;
@@ -948,9 +952,12 @@ impl CoreState {
             inner.controller_port = None;
             let child_kind = inner.child_kind.take();
             inner.last_start_failure = Some(CoreStartFailure {
+                #[cfg(target_os = "macos")]
                 lease_failure: child_kind
                     .filter(|kind| *kind == CoreChildKind::PrivilegedLease)
-                    .and_then(|_| crate::tun::lease::LeaseFailureKind::from_exit_status(&status)),
+                    .and_then(|_| LeaseFailureKind::from_exit_status(&status)),
+                #[cfg(windows)]
+                lease_failure: None,
                 cleanup_uncertain: false,
             });
             inner.active_controller = None;
@@ -1057,7 +1064,7 @@ impl CoreState {
         emit_if_changed(self, &before).await
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn start_operation(&self, config_state: &ConfigState) -> Result<CoreSnapshot, String> {
         let _operation = self.operation_lock.lock().await;
         self.pause_operation_if_hooked().await;
@@ -1783,6 +1790,7 @@ impl CoreState {
         Ok(self.snapshot().await?.status == CoreStatus::Running)
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) async fn tun_effective_enabled(&self) -> Result<bool, String> {
         let mut inner = self.inner.lock().await;
         let transitioned = refresh_unexpected_exit(&mut inner)?;
@@ -1796,7 +1804,8 @@ impl CoreState {
         Ok(effective)
     }
 
-    pub(crate) async fn last_lease_failure(&self) -> Option<crate::tun::lease::LeaseFailureKind> {
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn last_lease_failure(&self) -> Option<LeaseFailureKind> {
         self.inner
             .lock()
             .await
@@ -2057,7 +2066,7 @@ impl CoreState {
                         controller,
                         previous_payload,
                     },
-                    Err(crate::tun::client::SupervisorReloadError::Rejected(error)) => {
+                    Err(SupervisorReloadError::Rejected(error)) => {
                         return match self.rollback_staged_runtime_config_transaction(runtime) {
                             Ok(()) => Err(HotReloadBeginError::Restored(error)),
                             Err(rollback_error) => Err(HotReloadBeginError::Uncertain(format!(
@@ -2065,7 +2074,7 @@ impl CoreState {
                             ))),
                         };
                     }
-                    Err(crate::tun::client::SupervisorReloadError::Uncertain(error)) => {
+                    Err(SupervisorReloadError::Uncertain(error)) => {
                         self.commit_staged_runtime_config_transaction(runtime);
                         return Err(HotReloadBeginError::Uncertain(error));
                     }
@@ -2141,7 +2150,7 @@ impl CoreState {
         drop(operation_guard);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn hot_reload_staged_runtime_config(
         &self,
         staged: StagedRuntimeConfig,
@@ -2308,7 +2317,7 @@ impl CoreState {
         Self::new(data_root, sidecar_path, None, None)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn for_test_with_privileged_launcher(
         data_root: PathBuf,
         sidecar_path: PathBuf,
@@ -2317,17 +2326,17 @@ impl CoreState {
         Self::new(data_root, sidecar_path, None, Some(launcher))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn subscribe_for_test(&self) -> broadcast::Receiver<CoreSnapshot> {
         self.state_events.subscribe()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn subscribe_resource_events_for_test(&self) -> broadcast::Receiver<bool> {
         self.resource_events.subscribe()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn subscribe_controller_shutdown_for_test(&self) -> broadcast::Receiver<()> {
         self.controller_stream_shutdown.subscribe()
     }
@@ -2339,7 +2348,7 @@ impl CoreState {
         self.controller_stream_events.subscribe()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn set_running_controller_for_test(&self, port: u16) {
         let mut inner = self.inner.lock().await;
         inner.status = CoreStatus::Running;
@@ -2371,7 +2380,7 @@ impl CoreState {
         });
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn set_privileged_controller_for_test(
         &self,
         port: u16,
@@ -2388,12 +2397,12 @@ impl CoreState {
         self.snapshot().await
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn pause_next_operation_for_test(&self, barrier: Arc<tokio::sync::Barrier>) {
         *self.operation_pause.lock().await = Some(barrier);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn pause_restart_validation_for_test(
         &self,
         reached: Arc<tokio::sync::Barrier>,
@@ -2402,7 +2411,7 @@ impl CoreState {
         *self.restart_validation_pause.lock().await = Some(TestPause { reached, resume });
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn pause_delayed_rollback_for_test(
         &self,
         reached: Arc<tokio::sync::Barrier>,
@@ -2411,7 +2420,7 @@ impl CoreState {
         *self.delayed_rollback_pause.lock().await = Some(TestPause { reached, resume });
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn skip_health_check_for_test(&self) {
         self.skip_health_check.store(true, Ordering::Relaxed);
     }
@@ -2421,12 +2430,12 @@ impl CoreState {
         self.stop_operation().await.map(|_| ())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn delay_health_commit_for_test(&self) {
         self.delay_health_commit.store(true, Ordering::Relaxed);
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn force_health_failures_for_test(&self, failures: usize) {
         self.forced_health_failures
             .store(failures, Ordering::Relaxed);
@@ -2452,15 +2461,19 @@ async fn recover_after_exit(app: AppHandle) {
     if let Err(error) = crate::sys::release_after_core_exit(&app).await {
         log::error!("system proxy recovery failed: {error}");
     }
-    let dns = app.state::<crate::tun::dns::DnsOwnershipState>();
-    if let Err(error) = dns.restore().await {
-        log::error!("DNS recovery failed: {error}");
-    }
     let config = app.state::<ConfigState>();
-    let tun = app.state::<crate::tun::commands::TunCommandState>();
-    if let Ok(snapshot) = crate::tun::commands::read_tun_state_snapshot(&tun, &config, &core).await
+    #[cfg(target_os = "macos")]
     {
-        let _ = app.emit("tun://state-changed", snapshot);
+        let dns = app.state::<crate::tun::dns::DnsOwnershipState>();
+        if let Err(error) = dns.restore().await {
+            log::error!("DNS recovery failed: {error}");
+        }
+        let tun = app.state::<crate::tun::commands::TunCommandState>();
+        if let Ok(snapshot) =
+            crate::tun::commands::read_tun_state_snapshot(&tun, &config, &core).await
+        {
+            let _ = app.emit("tun://state-changed", snapshot);
+        }
     }
     if current.status != CoreStatus::RestartPending || core.is_closing() {
         return;
@@ -2492,6 +2505,7 @@ async fn recover_after_exit(app: AppHandle) {
     }
 }
 
+#[cfg(target_os = "macos")]
 pub fn new_packaged_core_state(
     app: &AppHandle,
     data_root: PathBuf,
@@ -2532,6 +2546,8 @@ fn allocate_distinct_loopback_port(
 
 fn core_command(path: &Path) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(path);
+    #[cfg(windows)]
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     #[cfg(unix)]
     // The sidecar is the process-group leader, so lifecycle cleanup also reaches descendants.
     unsafe {
@@ -2608,9 +2624,13 @@ async fn stop_owned_child(child: Child, kind: CoreChildKind) -> Result<(), Strin
         stop_child(child).await;
         return Ok(());
     }
-    stop_privileged_lease(child).await
+    #[cfg(target_os = "macos")]
+    return stop_privileged_lease(child).await;
+    #[cfg(windows)]
+    Err("Privileged leases are unavailable on Windows".into())
 }
 
+#[cfg(target_os = "macos")]
 async fn stop_privileged_lease(mut child: Child) -> Result<(), String> {
     let process_group = child.id().map(|pid| pid as i32).filter(|pid| *pid > 1);
     terminate_process_group(process_group, libc::SIGTERM);
@@ -2699,11 +2719,13 @@ fn core_child_exit_error(
     status: &std::process::ExitStatus,
     context: &str,
 ) -> String {
+    #[cfg(target_os = "macos")]
     if child_kind == Some(CoreChildKind::PrivilegedLease) {
-        crate::tun::client::lease_status_error(status, context)
-    } else {
-        format!("Mihomo exited unexpectedly with status {status}")
+        return crate::tun::client::lease_status_error(status, context);
     }
+    #[cfg(windows)]
+    let _ = (child_kind, context);
+    format!("Mihomo exited unexpectedly with status {status}")
 }
 
 fn fail_start(inner: &mut CoreInner, error: String) {
@@ -2930,15 +2952,23 @@ pub async fn set_outbound_mode(
 
 #[tauri::command]
 pub async fn start_core(
+    app: AppHandle,
     config: State<'_, ConfigState>,
     profiles: State<'_, crate::profiles::ProfileState>,
     state: State<'_, CoreState>,
-    dns: State<'_, crate::tun::dns::DnsOwnershipState>,
 ) -> Result<CoreSnapshot, String> {
     let snapshot = profiles
         .start_core_with_selected_profile(&config, &state)
         .await?;
-    crate::tun::commands::reconcile_owned_dns_stable(&dns, &config, &state).await?;
+    #[cfg(target_os = "macos")]
+    crate::tun::commands::reconcile_owned_dns_stable(
+        &app.state::<crate::tun::dns::DnsOwnershipState>(),
+        &config,
+        &state,
+    )
+    .await?;
+    #[cfg(windows)]
+    let _ = app;
     Ok(snapshot)
 }
 
@@ -2947,30 +2977,40 @@ pub async fn stop_core(
     app: AppHandle,
     profiles: State<'_, crate::profiles::ProfileState>,
     state: State<'_, CoreState>,
-    dns: State<'_, crate::tun::dns::DnsOwnershipState>,
 ) -> Result<CoreSnapshot, String> {
     let _lock = profiles.lock_mutations().await;
     crate::sys::disable_system_proxy_before_stop(&app).await?;
     let snapshot = state.stop_operation().await?;
-    dns.restore().await?;
+    #[cfg(target_os = "macos")]
+    app.state::<crate::tun::dns::DnsOwnershipState>()
+        .restore()
+        .await?;
     Ok(snapshot)
 }
 
 #[tauri::command]
 pub async fn restart_core(
+    app: AppHandle,
     config: State<'_, ConfigState>,
     profiles: State<'_, crate::profiles::ProfileState>,
     state: State<'_, CoreState>,
-    dns: State<'_, crate::tun::dns::DnsOwnershipState>,
 ) -> Result<CoreSnapshot, String> {
     let snapshot = profiles
         .restart_core_with_selected_profile(&config, &state)
         .await?;
-    crate::tun::commands::reconcile_owned_dns_stable(&dns, &config, &state).await?;
+    #[cfg(target_os = "macos")]
+    crate::tun::commands::reconcile_owned_dns_stable(
+        &app.state::<crate::tun::dns::DnsOwnershipState>(),
+        &config,
+        &state,
+    )
+    .await?;
+    #[cfg(windows)]
+    let _ = app;
     Ok(snapshot)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::config::ConfigState;
@@ -3408,9 +3448,11 @@ PY
         state
             .set_privileged_controller_for_test(7890, Some("generation-secret".into()), 1)
             .await;
-        launcher.reload_failures.lock().unwrap().push_back(
-            crate::tun::client::SupervisorReloadError::Rejected("validation failed".into()),
-        );
+        launcher
+            .reload_failures
+            .lock()
+            .unwrap()
+            .push_back(SupervisorReloadError::Rejected("validation failed".into()));
         let rejected = state
             .stage_runtime_config(serde_json::json!({
                 "mode": "global",
@@ -3436,9 +3478,11 @@ PY
             .begin_hot_reload_staged_runtime_config(candidate)
             .await
             .unwrap();
-        launcher.reload_failures.lock().unwrap().push_back(
-            crate::tun::client::SupervisorReloadError::Rejected("rollback rejected".into()),
-        );
+        launcher
+            .reload_failures
+            .lock()
+            .unwrap()
+            .push_back(SupervisorReloadError::Rejected("rollback rejected".into()));
 
         let error = state
             .rollback_hot_reload_transaction(transaction)
@@ -4209,7 +4253,7 @@ PY
         fake_core(&sidecar, false);
         let launcher = fake_rejecting_privileged_launcher(
             directory.path(),
-            crate::tun::lease::LeaseFailureKind::PermissionDenied,
+            LeaseFailureKind::PermissionDenied,
             1,
         );
         let state = CoreState::new(
@@ -4232,7 +4276,7 @@ PY
         assert!(matches!(
             error,
             DelayedRestartBeginError::Restored {
-                lease_failure: Some(crate::tun::lease::LeaseFailureKind::PermissionDenied),
+                lease_failure: Some(LeaseFailureKind::PermissionDenied),
                 ..
             }
         ));
@@ -4354,11 +4398,10 @@ PY
         marker: std::path::PathBuf,
         payloads: std::sync::Mutex<Vec<String>>,
         reload_payloads: std::sync::Mutex<Vec<String>>,
-        reload_failures:
-            std::sync::Mutex<std::collections::VecDeque<crate::tun::client::SupervisorReloadError>>,
+        reload_failures: std::sync::Mutex<std::collections::VecDeque<SupervisorReloadError>>,
         reload_pause: tokio::sync::Mutex<Option<TestPause>>,
         runtime_revision: AtomicU64,
-        launch_failure: std::sync::Mutex<Option<crate::tun::lease::LeaseFailureKind>>,
+        launch_failure: std::sync::Mutex<Option<LeaseFailureKind>>,
         launch_failures_remaining: AtomicUsize,
     }
 
@@ -4476,7 +4519,7 @@ PY
             &script,
             format!(
                 "#!/bin/sh\nmarker=\"$1\"\ntouch \"$marker\"\nsleep 0.2\nexit {}\n",
-                crate::tun::lease::LeaseFailureKind::PermissionDenied.exit_code()
+                LeaseFailureKind::PermissionDenied.exit_code()
             ),
         )
         .unwrap();
@@ -4496,7 +4539,7 @@ PY
 
     fn fake_rejecting_privileged_launcher(
         root: &Path,
-        failure: crate::tun::lease::LeaseFailureKind,
+        failure: LeaseFailureKind,
         failures: usize,
     ) -> Arc<FakePrivilegedLauncher> {
         let launcher = fake_privileged_launcher(root, 0);
@@ -4607,7 +4650,7 @@ PY
         fake_core(&sidecar, false);
         let launcher = fake_rejecting_privileged_launcher(
             directory.path(),
-            crate::tun::lease::LeaseFailureKind::EndpointUnavailable,
+            LeaseFailureKind::EndpointUnavailable,
             START_ATTEMPTS - 1,
         );
         let state = CoreState::new(
@@ -4651,7 +4694,7 @@ PY
         fake_core(&sidecar, false);
         let launcher = fake_rejecting_privileged_launcher(
             directory.path(),
-            crate::tun::lease::LeaseFailureKind::PermissionDenied,
+            LeaseFailureKind::PermissionDenied,
             START_ATTEMPTS,
         );
         let state = CoreState::new(

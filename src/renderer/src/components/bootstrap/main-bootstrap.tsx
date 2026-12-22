@@ -13,6 +13,8 @@ import {
   skipLegacyMigration,
   type LegacyMigrationState
 } from '@renderer/platform/migration'
+import { platform } from '@renderer/utils/init'
+import { invokeCommand } from '@renderer/platform/tauri'
 import { recoverTunOnWebviewReady } from '@renderer/platform/tun'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -64,7 +66,8 @@ export default function MainBootstrap(): React.JSX.Element {
       ])
       if (!active) return
       try {
-        await recoverTunOnWebviewReady()
+        if (platform === 'win32') await invokeCommand('recover_windows_on_webview_ready')
+        else await recoverTunOnWebviewReady()
       } catch (error) {
         if (active) setRecoveryError(message(error))
       }

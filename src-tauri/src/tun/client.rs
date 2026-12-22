@@ -39,19 +39,7 @@ struct ActiveLease {
     revision: u64,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum SupervisorReloadError {
-    Rejected(String),
-    Uncertain(String),
-}
-
-impl std::fmt::Display for SupervisorReloadError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Rejected(message) | Self::Uncertain(message) => formatter.write_str(message),
-        }
-    }
-}
+pub(crate) use crate::core::SupervisorReloadError;
 
 impl ProductionTunLauncher {
     pub(crate) fn new(resource_dir: PathBuf, source_data_dir: PathBuf) -> Self {

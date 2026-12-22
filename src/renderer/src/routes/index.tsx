@@ -3,7 +3,7 @@ import { Spinner } from '@heroui/react'
 import { Navigate } from 'react-router-dom'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
-import { availableCards } from '@renderer/platform/features'
+import { cardAvailable } from '@renderer/platform/features'
 import { getSiderCardRoute } from '@renderer/utils/sider'
 
 const Traffic = lazy(() => import('@renderer/pages/traffic'))
@@ -23,15 +23,17 @@ const Settings = lazy(() => import('@renderer/pages/runtime-settings'))
 const Sysproxy = lazy(() => import('@renderer/pages/sysproxy'))
 const Tun = lazy(() => import('@renderer/pages/tun'))
 
+function PlatformPage({ card, children }: { card: SiderCardKey; children: ReactNode }): ReactNode {
+  return cardAvailable(card) ? page(children) : <Navigate to="/profiles" replace />
+}
+
 export function HomeRedirect(): React.JSX.Element | null {
   const { appConfig } = useAppConfig()
   const { profileConfig } = useProfileConfig()
   if (!appConfig || !profileConfig) return null
   const card = appConfig.lastSelectedSiderCard
   const destination =
-    profileConfig.current && card && availableCards.has(card)
-      ? getSiderCardRoute(card)
-      : '/profiles'
+    profileConfig.current && card && cardAvailable(card) ? getSiderCardRoute(card) : '/profiles'
   return <Navigate to={destination} replace />
 }
 
@@ -50,7 +52,14 @@ const page = (element: ReactNode): ReactNode => (
 const routes = [
   { path: '/network', element: page(<Network />) },
   { path: '/traffic', element: page(<Traffic />) },
-  { path: '/substore', element: page(<SubStore />) },
+  {
+    path: '/substore',
+    element: (
+      <PlatformPage card="substore">
+        <SubStore />
+      </PlatformPage>
+    )
+  },
   { path: '/dns', element: page(<Dns />) },
   { path: '/sniffer', element: page(<Sniffer />) },
   { path: '/resources', element: page(<Resources />) },
@@ -63,7 +72,14 @@ const routes = [
   { path: '/mihomo', element: page(<CoreStatus />) },
   { path: '/settings', element: page(<Settings />) },
   { path: '/sysproxy', element: page(<Sysproxy />) },
-  { path: '/tun', element: page(<Tun />) },
+  {
+    path: '/tun',
+    element: (
+      <PlatformPage card="tun">
+        <Tun />
+      </PlatformPage>
+    )
+  },
   { path: '*', element: <HomeRedirect /> }
 ]
 

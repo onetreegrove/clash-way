@@ -1,3 +1,4 @@
+import { cardAvailable } from '@renderer/platform/features'
 import { useEffect, useState } from 'react'
 import {
   getTunState,
@@ -12,6 +13,7 @@ export function useTunState(): TunState | null {
   const [state, setState] = useState<TunState | null>(null)
 
   useEffect(() => {
+    if (!cardAvailable('tun')) return
     let mounted = true
     let received = false
     void getTunState()

@@ -229,9 +229,9 @@ async fn stubborn_process_group_escalates_to_kill_and_reaps() {
     let mut command = Command::new("/bin/sh");
     command
         .arg("-c")
-        .arg("trap '' TERM; while :; do sleep 1; done")
+        .arg("trap '' TERM; printf R; while :; do sleep 1; done")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
     unsafe {
@@ -245,7 +245,13 @@ async fn stubborn_process_group_escalates_to_kill_and_reaps() {
     }
     let mut child = command.spawn().unwrap();
     let pgid = child.id().unwrap() as i32;
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    // Wait until the shell has installed its TERM handler, even under build load.
+    let mut stdout = child.stdout.take().unwrap();
+    let ready = tokio::time::timeout(std::time::Duration::from_secs(5), stdout.read_u8())
+        .await
+        .expect("child did not become ready")
+        .unwrap();
+    assert_eq!(ready, b'R');
     let status = terminate_group_and_reap(&mut child, pgid).await.unwrap();
     assert_eq!(status.signal(), Some(libc::SIGKILL));
 }

@@ -1,5 +1,7 @@
 import { Button, Select, SelectItem, Switch, Input } from '@heroui/react'
 import UpdaterModal, { type Release } from '@renderer/components/updater/updater-modal'
+import { platform } from '@renderer/utils/init'
+import { cardAvailable } from '@renderer/platform/features'
 import { invokeCommand } from '@renderer/platform/tauri'
 import Backup from '@renderer/components/settings/backup-transfer'
 import BasePage from '@renderer/components/base/base-page'
@@ -86,24 +88,28 @@ export default function RuntimeSettings(): React.JSX.Element {
             ['useHotReloadProfile', 'mihomo.hotReloadProfile.title', false],
             ['autoCloseConnection', 'mihomo.autoCloseConnection', true]
           ] as const
-        ).map(([key, label, fallback]) => (
-          <div key={key}>
-            <Switch
-              isSelected={appConfig?.[key] ?? fallback}
-              onValueChange={(value) =>
-                run(async () => {
-                  await patchAppConfig({ [key]: value })
-                  if (key === 'useSubStore' && !value) await invokeCommand('stop_substore')
-                })
-              }
-            >
-              {t(
-                label,
-                label === 'runtime.passthrough' ? 'Pass clicks through the floating window' : label
-              )}
-            </Switch>
-          </div>
-        ))}
+        )
+          .filter(([key]) => key !== 'useSubStore' || cardAvailable('substore'))
+          .map(([key, label, fallback]) => (
+            <div key={key}>
+              <Switch
+                isSelected={appConfig?.[key] ?? fallback}
+                onValueChange={(value) =>
+                  run(async () => {
+                    await patchAppConfig({ [key]: value })
+                    if (key === 'useSubStore' && !value) await invokeCommand('stop_substore')
+                  })
+                }
+              >
+                {t(
+                  label,
+                  label === 'runtime.passthrough'
+                    ? 'Pass clicks through the floating window'
+                    : label
+                )}
+              </Switch>
+            </div>
+          ))}
         <Input
           key={appConfig?.showWindowShortcut}
           label={t('runtime.shortcut', 'Show window shortcut')}
@@ -185,36 +191,42 @@ export default function RuntimeSettings(): React.JSX.Element {
             {t('common.quit', 'Quit')}
           </Button>
         </div>
-        <Switch
-          isSelected={appConfig?.autoCheckUpdate ?? true}
-          onValueChange={(value) => void patchAppConfig({ autoCheckUpdate: value })}
-        >
-          {t('settings.autoCheckUpdate')}
-        </Switch>
-        <p className="text-sm text-default-500">
-          {t(
-            'extensions.updateHint',
-            'Automatic checks require a build with a release key. Other builds can check GitHub manually.'
-          )}
-        </p>
-        <Button
-          isLoading={checking}
-          onPress={() =>
-            run(async () => {
-              setChecking(true)
-              try {
-                const next = await invokeCommand<Release | null>('check_update', { manual: true })
-                if (next) setRelease(next)
-                else toast.success(t('actions.update.upToDate.title'))
-              } finally {
-                setChecking(false)
+        {platform === 'darwin' && (
+          <>
+            <Switch
+              isSelected={appConfig?.autoCheckUpdate ?? true}
+              onValueChange={(value) => void patchAppConfig({ autoCheckUpdate: value })}
+            >
+              {t('settings.autoCheckUpdate')}
+            </Switch>
+            <p className="text-sm text-default-500">
+              {t(
+                'extensions.updateHint',
+                'Automatic checks require a build with a release key. Other builds can check GitHub manually.'
+              )}
+            </p>
+            <Button
+              isLoading={checking}
+              onPress={() =>
+                run(async () => {
+                  setChecking(true)
+                  try {
+                    const next = await invokeCommand<Release | null>('check_update', {
+                      manual: true
+                    })
+                    if (next) setRelease(next)
+                    else toast.success(t('actions.update.upToDate.title'))
+                  } finally {
+                    setChecking(false)
+                  }
+                })
               }
-            })
-          }
-        >
-          {t('actions.update.button')}
-        </Button>
-        {release && <UpdaterModal {...release} onClose={() => setRelease(null)} />}
+            >
+              {t('actions.update.button')}
+            </Button>
+            {release && <UpdaterModal {...release} onClose={() => setRelease(null)} />}
+          </>
+        )}
         <Backup />
       </section>
     </BasePage>

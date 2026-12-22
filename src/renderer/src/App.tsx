@@ -2,7 +2,7 @@ import { useTheme } from 'next-themes'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useRoutes } from 'react-router-dom'
 import { useDraftState } from './hooks/use-draft-state'
-import { availableCards } from './platform/features'
+import { cardAvailable } from './platform/features'
 import { toast } from './components/base/toast'
 import OutboundModeSwitcher from '@renderer/components/sider/outbound-mode-switcher'
 import SysproxySwitcher from '@renderer/components/sider/sysproxy-switcher'
@@ -91,7 +91,7 @@ const App: React.FC = () => {
   const page = useRoutes(routes)
 
   const setTitlebar = useCallback((): void => {
-    if (!useWindowFrame && platform !== 'darwin') {
+    if (!useWindowFrame && platform === 'linux') {
       const options = { height: 48 } as TitleBarOverlayOptions
       try {
         options.color = window.getComputedStyle(document.documentElement).backgroundColor
@@ -200,12 +200,12 @@ const App: React.FC = () => {
         <div style={{ width: `${narrowWidth}px` }} className="side h-full">
           <div className="app-drag flex justify-center items-center z-40 bg-transparent h-12.25">
             {platform !== 'darwin' && <MihomoIcon className="h-8 leading-8 text-lg mx-px" />}
-            <UpdaterButton iconOnly={true} />
+            {platform === 'darwin' && <UpdaterButton iconOnly={true} />}
           </div>
           <div className="h-[calc(100%-110px)] overflow-y-auto no-scrollbar">
             <div className="h-full w-full flex flex-col gap-2">
               {order
-                .filter((key) => availableCards.has(key))
+                .filter((key) => cardAvailable(key))
                 .map((key) => {
                   const Component = componentMap[key]
                   return <Component key={key} iconOnly={true} />
@@ -240,7 +240,7 @@ const App: React.FC = () => {
                 <MihomoIcon className="h-8 leading-8 text-lg mx-px" />
                 <h3 className="text-lg font-bold leading-8">Clash Way</h3>
               </div>
-              <UpdaterButton />
+              {platform === 'darwin' && <UpdaterButton />}
               <Button
                 size="sm"
                 className="app-nodrag"
@@ -263,7 +263,7 @@ const App: React.FC = () => {
               <div className="grid grid-cols-2 gap-2 m-2">
                 <SortableContext items={order}>
                   {order
-                    .filter((key) => availableCards.has(key))
+                    .filter((key) => cardAvailable(key))
                     .map((key) => {
                       const Component = componentMap[key]
                       return <Component key={key} />

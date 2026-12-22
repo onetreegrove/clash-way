@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod wininet;
 use crate::{
     config::ConfigState,
     server::pac::{validate_pac_script, PacServer},
@@ -6,20 +8,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     future::Future,
-    pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex as StdMutex,
+        Mutex as StdMutex,
     },
 };
+#[cfg(target_os = "macos")]
+use std::{pin::Pin, sync::Arc};
 use tauri::{AppHandle, Emitter, Manager, State};
+#[cfg(target_os = "macos")]
+use tokio::{process::Command, time::timeout};
 use tokio::{
-    process::Command,
     sync::{oneshot, Mutex},
     task::JoinHandle,
-    time::{interval, timeout, Duration},
+    time::{interval, Duration},
 };
+#[cfg(windows)]
+use wininet::Mutation;
 
+#[cfg(target_os = "macos")]
 const NETWORK_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 #[allow(dead_code)]
 const SHUTDOWN_SLOW_WARNING: Duration = Duration::from_secs(20);
@@ -155,6 +162,7 @@ struct AppliedProxyConfig {
     committed: bool,
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Mutation {
     Manual {
@@ -175,6 +183,7 @@ enum Mutation {
     },
 }
 
+#[cfg(target_os = "macos")]
 #[derive(Debug)]
 struct CommandOutput {
     success: bool,
@@ -182,6 +191,7 @@ struct CommandOutput {
     stderr: String,
 }
 
+#[cfg(target_os = "macos")]
 trait NetworkSetupRunner: Send + Sync {
     fn run(
         &self,
@@ -189,8 +199,10 @@ trait NetworkSetupRunner: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<CommandOutput, String>> + Send + '_>>;
 }
 
+#[cfg(target_os = "macos")]
 struct RealNetworkSetupRunner;
 
+#[cfg(target_os = "macos")]
 impl NetworkSetupRunner for RealNetworkSetupRunner {
     fn run(
         &self,
@@ -220,6 +232,7 @@ impl NetworkSetupRunner for RealNetworkSetupRunner {
     }
 }
 
+#[cfg(target_os = "macos")]
 async fn await_networksetup_with_timeout<T, F>(
     future: F,
     duration: Duration,
@@ -258,7 +271,10 @@ struct ReconcileTask {
 }
 
 pub struct SystemProxyState {
+    #[cfg(target_os = "macos")]
     runner: Arc<dyn NetworkSetupRunner>,
+    #[cfg(windows)]
+    recovery_path: std::sync::OnceLock<std::path::PathBuf>,
     pac: PacServer,
     transition_lock: Mutex<()>,
     applied: Mutex<Option<AppliedProxyConfig>>,
@@ -274,13 +290,22 @@ impl Default for SystemProxyState {
 }
 
 impl SystemProxyState {
+    #[cfg(target_os = "macos")]
     pub fn new() -> Self {
         Self::with_runner(Arc::new(RealNetworkSetupRunner))
     }
 
-    fn with_runner(runner: Arc<dyn NetworkSetupRunner>) -> Self {
+    #[cfg(windows)]
+    pub fn new() -> Self {
+        Self::with_runner()
+    }
+
+    fn with_runner(#[cfg(target_os = "macos")] runner: Arc<dyn NetworkSetupRunner>) -> Self {
         Self {
+            #[cfg(target_os = "macos")]
             runner,
+            #[cfg(windows)]
+            recovery_path: std::sync::OnceLock::new(),
             pac: PacServer::new(),
             transition_lock: Mutex::new(()),
             applied: Mutex::new(None),
@@ -429,7 +454,12 @@ impl SystemProxyState {
         let bypass = requested
             .bypass
             .clone()
-            .unwrap_or_default()
+            .unwrap_or_else(|| {
+                #[cfg(windows)]
+                return wininet::default_bypass();
+                #[cfg(target_os = "macos")]
+                Vec::new()
+            })
             .into_iter()
             .map(|entry| entry.trim().to_string())
             .filter(|entry| !entry.is_empty())
@@ -534,6 +564,7 @@ impl SystemProxyState {
         Ok((applied, journal))
     }
 
+    #[cfg(target_os = "macos")]
     async fn list_services(&self) -> Result<Vec<String>, String> {
         let output = self
             .run_checked(
@@ -544,6 +575,7 @@ impl SystemProxyState {
         Ok(parse_network_services(&output.stdout))
     }
 
+    #[cfg(target_os = "macos")]
     async fn apply_resolved(
         &self,
         config: &ResolvedProxyConfig,
@@ -629,6 +661,7 @@ impl SystemProxyState {
         }
     }
 
+    #[cfg(target_os = "macos")]
     async fn rollback_mutation(&self, mutation: &Mutation) -> Result<Option<Mutation>, String> {
         match mutation {
             Mutation::Manual {
@@ -710,6 +743,7 @@ impl SystemProxyState {
         }
     }
 
+    #[cfg(target_os = "macos")]
     async fn read_manual(&self, service: &str, target: &str) -> Result<ProxyEndpoint, String> {
         let output = self
             .run_checked(
@@ -720,6 +754,7 @@ impl SystemProxyState {
         parse_proxy_endpoint(&output.stdout)
     }
 
+    #[cfg(target_os = "macos")]
     async fn read_auto(&self, service: &str) -> Result<AutoProxyEndpoint, String> {
         let output = self
             .run_checked(
@@ -730,6 +765,7 @@ impl SystemProxyState {
         parse_auto_proxy_endpoint(&output.stdout)
     }
 
+    #[cfg(target_os = "macos")]
     async fn read_bypass(&self, service: &str) -> Result<Vec<String>, String> {
         let output = self
             .run_checked(
@@ -740,6 +776,7 @@ impl SystemProxyState {
         Ok(parse_bypass_domains(&output.stdout))
     }
 
+    #[cfg(target_os = "macos")]
     async fn write_manual_endpoint(
         &self,
         service: &str,
@@ -759,6 +796,7 @@ impl SystemProxyState {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     async fn write_manual_enabled(
         &self,
         service: &str,
@@ -777,6 +815,7 @@ impl SystemProxyState {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     async fn write_auto_url(&self, service: &str, url: &str) -> Result<(), String> {
         self.run_checked(
             vec!["-setautoproxyurl".into(), service.into(), url.into()],
@@ -786,6 +825,7 @@ impl SystemProxyState {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     async fn write_auto_enabled(&self, service: &str, enabled: bool) -> Result<(), String> {
         self.run_checked(
             vec![
@@ -799,6 +839,7 @@ impl SystemProxyState {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     async fn write_bypass(&self, service: &str, bypass: &[String]) -> Result<(), String> {
         let mut args = vec!["-setproxybypassdomains".into(), service.into()];
         if bypass.is_empty() {
@@ -856,6 +897,7 @@ impl SystemProxyState {
         }
     }
 
+    #[cfg(target_os = "macos")]
     async fn actual_snapshot(&self) -> Result<SystemProxyActualSnapshot, String> {
         let services = self.list_services().await?;
         let mut snapshots = Vec::with_capacity(services.len());
@@ -874,6 +916,7 @@ impl SystemProxyState {
         })
     }
 
+    #[cfg(target_os = "macos")]
     async fn run_checked(&self, args: Vec<String>, action: &str) -> Result<CommandOutput, String> {
         let output = self.runner.run(args).await?;
         if output.success {
@@ -1090,6 +1133,7 @@ impl SystemProxyState {
         Ok(self.snapshot_locked().await)
     }
 
+    #[cfg(target_os = "macos")]
     async fn reapply_reverted_ownership(
         &self,
         ownership: &[Mutation],
@@ -1161,6 +1205,7 @@ fn validate_host(host: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn parse_network_services(output: &str) -> Vec<String> {
     output
         .lines()
@@ -1171,6 +1216,7 @@ fn parse_network_services(output: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 fn parse_proxy_endpoint(output: &str) -> Result<ProxyEndpoint, String> {
     Ok(ProxyEndpoint {
         enabled: parse_enabled(output)?,
@@ -1182,6 +1228,7 @@ fn parse_proxy_endpoint(output: &str) -> Result<ProxyEndpoint, String> {
     })
 }
 
+#[cfg(target_os = "macos")]
 fn parse_auto_proxy_endpoint(output: &str) -> Result<AutoProxyEndpoint, String> {
     Ok(AutoProxyEndpoint {
         enabled: parse_enabled(output)?,
@@ -1189,6 +1236,7 @@ fn parse_auto_proxy_endpoint(output: &str) -> Result<AutoProxyEndpoint, String> 
     })
 }
 
+#[cfg(target_os = "macos")]
 fn parse_enabled(output: &str) -> Result<bool, String> {
     match parse_field(output, "Enabled:") {
         Some("Yes") => Ok(true),
@@ -1200,6 +1248,7 @@ fn parse_enabled(output: &str) -> Result<bool, String> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn parse_bypass_domains(output: &str) -> Vec<String> {
     output
         .lines()
@@ -1214,6 +1263,7 @@ fn parse_bypass_domains(output: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(target_os = "macos")]
 fn parse_field<'a>(output: &'a str, key: &str) -> Option<&'a str> {
     output
         .lines()
@@ -1543,7 +1593,7 @@ async fn clear_startup_proxy_state(
     let _ = app.emit("system-proxy://state-changed", proxy.snapshot().await);
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use std::collections::{HashMap, HashSet, VecDeque};
@@ -1611,6 +1661,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     impl NetworkSetupRunner for FakeRunner {
         fn run(
             &self,

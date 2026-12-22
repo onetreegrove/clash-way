@@ -15,12 +15,14 @@ mod server;
 pub mod sub;
 mod substore;
 mod sys;
-#[cfg(target_os = "macos")]
 mod tray;
 #[allow(dead_code)] // Task 1 protocol is wired into CoreState by the next TUN task.
 #[cfg(target_os = "macos")]
 mod tun;
+#[cfg(target_os = "macos")]
 mod update;
+#[cfg(windows)]
+mod windows;
 
 use std::path::PathBuf;
 use tauri::Manager;
@@ -86,6 +88,12 @@ pub fn run_internal_mode() -> Option<i32> {
 
 #[cfg(not(target_os = "macos"))]
 pub fn run_internal_mode() -> Option<i32> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == override_js::ARG)
+    {
+        return Some(i32::from(override_js::worker().is_err()));
+    }
     None
 }
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -104,11 +112,15 @@ pub fn run() {
         .manage(exit::ExitCoordinator::new())
         .invoke_handler(tauri::generate_handler![
             profiles::backup::transfer_backup,
+            #[cfg(target_os = "macos")]
             update::check_update,
+            #[cfg(target_os = "macos")]
             update::open_release,
+            #[cfg(target_os = "macos")]
             update::install_update,
             network::fetch_ip_info,
             network::measure_latency,
+            #[cfg(target_os = "macos")]
             substore::open_substore,
             substore::stop_substore,
             sys::set_widget_mouse_passthrough,
@@ -171,14 +183,24 @@ pub fn run() {
             migration::discover_legacy_data,
             migration::run_legacy_migration,
             migration::skip_legacy_migration,
+            #[cfg(target_os = "macos")]
             tun::commands::get_tun_state,
+            #[cfg(target_os = "macos")]
             tun::commands::authorize_tun_session,
+            #[cfg(target_os = "macos")]
             tun::commands::set_tun_enabled,
+            #[cfg(target_os = "macos")]
             tun::commands::apply_tun_settings,
-            tun::commands::recover_tun_on_webview_ready
+            #[cfg(target_os = "macos")]
+            tun::commands::recover_tun_on_webview_ready,
+            #[cfg(windows)]
+            windows::recover_windows_on_webview_ready
         ])
         .setup(move |app| {
             let app_data_dir = app.path().app_data_dir()?;
+            #[cfg(windows)]
+            app.state::<sys::SystemProxyState>()
+                .recover_windows_proxy(&app_data_dir)?;
             profiles::backup::recover(&app_data_dir).map_err(std::io::Error::other)?;
             let migration_state = migration::LegacyMigrationState::new(
                 app_data_dir.clone(),
@@ -194,25 +216,30 @@ pub fn run() {
             app.manage(config_state);
             app.manage(profile_state);
             let core_data_dir = app.path().app_data_dir()?;
-            let resource_dir = app.path().resource_dir()?;
-            let tun_launcher = std::sync::Arc::new(tun::client::ProductionTunLauncher::new(
-                resource_dir,
-                core_data_dir.join("data"),
-            ));
-            app.manage(tun_launcher.clone());
-            app.manage(tun::commands::TunCommandState::new(
-                false,
-                tun_launcher.clone(),
-            ));
-            app.manage(tun::dns::DnsOwnershipState::production(
-                app_data_dir.clone(),
-                tun_launcher.clone(),
-            ));
-            app.manage(core::new_packaged_core_state(
-                app.handle(),
-                core_data_dir,
-                tun_launcher,
-            )?);
+            #[cfg(target_os = "macos")]
+            {
+                let resource_dir = app.path().resource_dir()?;
+                let tun_launcher = std::sync::Arc::new(tun::client::ProductionTunLauncher::new(
+                    resource_dir,
+                    core_data_dir.join("data"),
+                ));
+                app.manage(tun_launcher.clone());
+                app.manage(tun::commands::TunCommandState::new(
+                    false,
+                    tun_launcher.clone(),
+                ));
+                app.manage(tun::dns::DnsOwnershipState::production(
+                    app_data_dir.clone(),
+                    tun_launcher.clone(),
+                ));
+                app.manage(core::new_packaged_core_state(
+                    app.handle(),
+                    core_data_dir,
+                    tun_launcher,
+                )?);
+            }
+            #[cfg(windows)]
+            app.manage(windows::packaged_core(app.handle(), core_data_dir)?);
 
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -221,13 +248,13 @@ pub fn run() {
                         .build(),
                 )?;
             }
+            #[cfg(target_os = "macos")]
             sys::setup_floating_window(app.handle());
 
             let proxy = app.state::<sys::SystemProxyState>();
             proxy.start_reconcile_loop(app.handle().clone());
             #[cfg(target_os = "macos")]
             power::start_power_notifications(app.handle().clone());
-            #[cfg(target_os = "macos")]
             tray::setup(app)?;
 
             Ok(())

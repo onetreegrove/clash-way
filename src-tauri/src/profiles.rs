@@ -406,6 +406,11 @@ impl ProfileState {
         {
             runtime["tun"]["dns-hijack"] = serde_json::json!([]);
         }
+        // Imported profiles and overrides cannot opt into a privileged mode.
+        #[cfg(windows)]
+        {
+            runtime["tun"] = serde_json::json!({"enable": false});
+        }
         Ok(runtime)
     }
 
@@ -954,7 +959,7 @@ impl ProfileState {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn pause_next_lifecycle_after_runtime_for_test(
         &self,
         reached: std::sync::Arc<tokio::sync::Barrier>,
@@ -963,7 +968,7 @@ impl ProfileState {
         *self.lifecycle_pause.lock().await = Some(TestPause { reached, resume });
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     async fn pause_next_switch_after_lock_for_test(
         &self,
         reached: std::sync::Arc<tokio::sync::Barrier>,
@@ -972,7 +977,7 @@ impl ProfileState {
         *self.switch_pause.lock().await = Some(TestPause { reached, resume });
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn fail_next_profile_publish_for_test(&self) {
         self.fail_next_profile_publish
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1275,7 +1280,7 @@ fn strip_runtime_owned_fields(value: &mut Value) {
     }
 }
 
-fn atomic_write(destination: &Path, contents: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(destination: &Path, contents: &[u8]) -> Result<(), String> {
     let parent = destination
         .parent()
         .ok_or_else(|| format!("profile path has no parent: {}", destination.display()))?;
@@ -1295,9 +1300,13 @@ fn atomic_write(destination: &Path, contents: &[u8]) -> Result<(), String> {
         PROFILE_WRITE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
     let result = (|| {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = OpenOptions::new()
-            .mode(0o600)
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
             .create_new(true)
             .write(true)
             .open(&temporary)
@@ -1587,7 +1596,7 @@ pub async fn set_profile_config(
     Ok(index)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::{parse_profile_yaml, validate_profile_id, ProfileState};
     use crate::{config::ConfigState, core::CoreState};

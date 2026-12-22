@@ -2,7 +2,7 @@ import { invokeCommand } from './tauri'
 
 export interface AppInfo {
   version: string
-  platform: 'darwin'
+  platform: 'darwin' | 'win32'
 }
 
 export function getAppInfo(): Promise<AppInfo> {

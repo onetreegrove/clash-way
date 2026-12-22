@@ -11,7 +11,7 @@ impl AppInfo {
     pub fn new(version: impl Into<String>) -> Self {
         Self {
             version: version.into(),
-            platform: "darwin".to_string(),
+            platform: if cfg!(windows) { "win32" } else { "darwin" }.to_string(),
         }
     }
 }
@@ -26,13 +26,12 @@ mod tests {
     use super::AppInfo;
 
     #[test]
-    fn app_info_uses_the_supplied_version_and_macos_platform() {
-        assert_eq!(
-            AppInfo::new("1.9.6"),
-            AppInfo {
-                version: "1.9.6".to_string(),
-                platform: "darwin".to_string(),
-            }
-        );
+    fn app_info_uses_the_supplied_version_and_platform() {
+        let info = AppInfo::new("1.9.6");
+        assert_eq!(info.version, "1.9.6");
+        #[cfg(windows)]
+        assert_eq!(info.platform, "win32");
+        #[cfg(target_os = "macos")]
+        assert_eq!(info.platform, "darwin");
     }
 }

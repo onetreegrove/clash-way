@@ -6,7 +6,6 @@ import SettingItem from '@renderer/components/base/base-setting-item'
 import PacEditorModal from '@renderer/components/sysproxy/pac-editor-modal'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { platform } from '@renderer/utils/init'
-import { openUWPTool } from '@renderer/utils/ipc'
 import { saveSystemProxySettings } from '@renderer/platform/system-proxy'
 import { useSystemProxyState } from '@renderer/hooks/use-system-proxy-state'
 import {
@@ -187,19 +186,6 @@ const Sysproxy: React.FC = () => {
             <Tab key="auto" title={t('sysproxy.mode.pac')} />
           </Tabs>
         </SettingItem>
-        {platform === 'win32' && (
-          <SettingItem title={t('sysproxy.uwp.title')} divider>
-            <Button
-              size="sm"
-              onPress={async () => {
-                await openUWPTool()
-              }}
-            >
-              {t('sysproxy.uwp.open')}
-            </Button>
-          </SettingItem>
-        )}
-
         {values.mode === 'auto' && (
           <SettingItem title={t('sysproxy.mode.title')}>
             <Button size="sm" onPress={() => setOpenPacEditor(true)} variant="bordered">

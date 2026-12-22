@@ -27,7 +27,7 @@ const BasePage = forwardRef<HTMLDivElement, Props>((props, ref) => {
   }
 
   useEffect(() => {
-    if (platform !== 'darwin' && !useWindowFrame) {
+    if (platform === 'linux' && !useWindowFrame) {
       try {
         // @ts-ignore windowControlsOverlay
         const windowControlsOverlay = window.navigator.windowControlsOverlay
