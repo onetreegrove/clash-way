@@ -11,8 +11,10 @@ export const availableCards = new Set<SiderCardKey>([
   'dns',
   'sniff',
   'resource',
+  'network',
+  'usage',
+  'substore',
   'override'
 ])
-export const automaticUpdatesAvailable = false
 export const nativeProcessMetadataAvailable = false
 export const overridesAvailable = true

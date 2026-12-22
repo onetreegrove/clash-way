@@ -1,4 +1,4 @@
-import { db } from '@renderer/utils/db'
+import { db, type DataUsageLog } from '@renderer/utils/db'
 
 export type DataUsageType = 'sourceIP' | 'host' | 'outbound' | 'process'
 
@@ -13,9 +13,10 @@ export interface AggregatedData {
 export async function getAggregatedData(
   type: DataUsageType,
   startTime: number,
-  endTime: number
+  endTime: number,
+  snapshot?: DataUsageLog[]
 ): Promise<AggregatedData[]> {
-  const logs = await db.query(startTime, endTime)
+  const logs = snapshot ?? (await db.query(startTime, endTime))
   const map = new Map<string, AggregatedData>()
 
   for (const log of logs) {
@@ -188,9 +189,10 @@ export async function getDevicesByProxyAndHost(
 export async function getTrafficTrend(
   startTime: number,
   endTime: number,
-  bucketSizeMs: number
+  bucketSizeMs: number,
+  snapshot?: DataUsageLog[]
 ): Promise<{ timestamp: number; upload: number; download: number }[]> {
-  const logs = await db.query(startTime, endTime)
+  const logs = snapshot ?? (await db.query(startTime, endTime))
   const buckets = new Map<number, { upload: number; download: number }>()
 
   for (let t = startTime; t <= endTime; t += bucketSizeMs) {

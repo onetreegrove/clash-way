@@ -6,6 +6,9 @@ import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { availableCards } from '@renderer/platform/features'
 import { getSiderCardRoute } from '@renderer/utils/sider'
 
+const Traffic = lazy(() => import('@renderer/pages/traffic'))
+const Network = lazy(() => import('@renderer/pages/network'))
+const SubStore = lazy(() => import('@renderer/pages/substore'))
 const Resources = lazy(() => import('@renderer/pages/resources'))
 const Override = lazy(() => import('@renderer/pages/override-editor'))
 const Dns = lazy(() => import('@renderer/pages/dns'))
@@ -45,6 +48,9 @@ const page = (element: ReactNode): ReactNode => (
 )
 
 const routes = [
+  { path: '/network', element: page(<Network />) },
+  { path: '/traffic', element: page(<Traffic />) },
+  { path: '/substore', element: page(<SubStore />) },
   { path: '/dns', element: page(<Dns />) },
   { path: '/sniffer', element: page(<Sniffer />) },
   { path: '/resources', element: page(<Resources />) },

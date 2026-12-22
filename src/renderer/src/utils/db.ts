@@ -11,7 +11,8 @@ export interface DataUsageLog {
 
 const DB_NAME = 'clashparty_db'
 const STORE_NAME = 'data_usage_logs'
-const DB_VERSION = 1
+const DB_VERSION = 2
+const MAX_ROWS = 150000
 
 export class DataUsageDB {
   private db: IDBDatabase | null = null
@@ -35,7 +36,12 @@ export class DataUsageDB {
       }
 
       request.onsuccess = (event) => {
-        this.db = (event.target as IDBOpenDBRequest).result
+        const connection = (event.target as IDBOpenDBRequest).result
+        this.db = connection
+        connection.onversionchange = () => {
+          connection.close()
+          if (this.db === connection) this.db = null
+        }
         resolve(this.db)
       }
 
@@ -60,19 +66,8 @@ export class DataUsageDB {
     return new Promise((resolve, reject) => {
       const tx = db.transaction([STORE_NAME], 'readonly')
       const index = tx.objectStore(STORE_NAME).index('timestamp')
-      const request = index.openCursor(IDBKeyRange.bound(startTime, endTime))
-      const results: DataUsageLog[] = []
-
-      request.onsuccess = (event) => {
-        const cursor = (event.target as IDBRequest<IDBCursorWithValue>).result
-        if (cursor) {
-          results.push(cursor.value)
-          cursor.continue()
-        } else {
-          resolve(results)
-        }
-      }
-
+      const request = index.getAll(IDBKeyRange.bound(startTime, endTime))
+      request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
   }
@@ -81,9 +76,9 @@ export class DataUsageDB {
     const db = await this.open()
     return new Promise((resolve, reject) => {
       const tx = db.transaction([STORE_NAME], 'readwrite')
-      const request = tx.objectStore(STORE_NAME).clear()
-      request.onsuccess = () => resolve()
-      request.onerror = () => reject(request.error)
+      tx.objectStore(STORE_NAME).clear()
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
     })
   }
 
@@ -92,19 +87,21 @@ export class DataUsageDB {
     return new Promise((resolve, reject) => {
       const tx = db.transaction([STORE_NAME], 'readwrite')
       const store = tx.objectStore(STORE_NAME)
-      const request = store.index('timestamp').openKeyCursor(IDBKeyRange.upperBound(beforeTime))
-
-      request.onsuccess = (event) => {
-        const cursor = (event.target as IDBRequest<IDBCursor>).result
-        if (cursor) {
-          store.delete(cursor.primaryKey)
-          cursor.continue()
-        } else {
-          resolve()
+      tx.oncomplete = () => resolve()
+      tx.onabort = () => reject(tx.error)
+      const count = store.count()
+      count.onsuccess = () => {
+        let excess = count.result - MAX_ROWS
+        const cursorRequest = store.index('timestamp').openKeyCursor()
+        cursorRequest.onsuccess = () => {
+          const cursor = cursorRequest.result
+          if (cursor && (excess > 0 || Number(cursor.key) < beforeTime)) {
+            store.delete(cursor.primaryKey)
+            excess--
+            cursor.continue()
+          }
         }
       }
-
-      request.onerror = () => reject(request.error)
     })
   }
 }

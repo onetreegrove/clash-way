@@ -1,4 +1,7 @@
 import { Button, Select, SelectItem, Switch, Input } from '@heroui/react'
+import UpdaterModal, { type Release } from '@renderer/components/updater/updater-modal'
+import { invokeCommand } from '@renderer/platform/tauri'
+import Backup from '@renderer/components/settings/backup-transfer'
 import BasePage from '@renderer/components/base/base-page'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useState } from 'react'
@@ -15,6 +18,8 @@ export default function RuntimeSettings(): React.JSX.Element {
   const { t } = useTranslation()
   const { appConfig, patchAppConfig } = useAppConfig()
   const { data: autoStart, mutate, isValidating, error } = useSWR('loginItem', () => loginItem())
+  const [release, setRelease] = useState<Release | null>(null)
+  const [checking, setChecking] = useState(false)
   const [pending, setPending] = useState(false)
   const { controledMihomoConfig: core } = useControledMihomoConfig()
   const run = (action: () => Promise<void>): void => {
@@ -76,6 +81,7 @@ export default function RuntimeSettings(): React.JSX.Element {
             ['widgetPassthrough', 'runtime.passthrough', false],
             ['spinFloatingIcon', 'settings.spinFloatingIcon', true],
             ['disableAnimations', 'settings.disableAnimations', false],
+            ['useSubStore', 'sider.cards.substore', true],
             ['enableTrafficLogger', 'settings.enableTrafficLogger', true],
             ['useHotReloadProfile', 'mihomo.hotReloadProfile.title', false],
             ['autoCloseConnection', 'mihomo.autoCloseConnection', true]
@@ -84,7 +90,12 @@ export default function RuntimeSettings(): React.JSX.Element {
           <div key={key}>
             <Switch
               isSelected={appConfig?.[key] ?? fallback}
-              onValueChange={(value) => void patchAppConfig({ [key]: value })}
+              onValueChange={(value) =>
+                run(async () => {
+                  await patchAppConfig({ [key]: value })
+                  if (key === 'useSubStore' && !value) await invokeCommand('stop_substore')
+                })
+              }
             >
               {t(
                 label,
@@ -174,6 +185,37 @@ export default function RuntimeSettings(): React.JSX.Element {
             {t('common.quit', 'Quit')}
           </Button>
         </div>
+        <Switch
+          isSelected={appConfig?.autoCheckUpdate ?? true}
+          onValueChange={(value) => void patchAppConfig({ autoCheckUpdate: value })}
+        >
+          {t('settings.autoCheckUpdate')}
+        </Switch>
+        <p className="text-sm text-default-500">
+          {t(
+            'extensions.updateHint',
+            'Automatic checks require a build with a release key. Other builds can check GitHub manually.'
+          )}
+        </p>
+        <Button
+          isLoading={checking}
+          onPress={() =>
+            run(async () => {
+              setChecking(true)
+              try {
+                const next = await invokeCommand<Release | null>('check_update', { manual: true })
+                if (next) setRelease(next)
+                else toast.success(t('actions.update.upToDate.title'))
+              } finally {
+                setChecking(false)
+              }
+            })
+          }
+        >
+          {t('actions.update.button')}
+        </Button>
+        {release && <UpdaterModal {...release} onClose={() => setRelease(null)} />}
+        <Backup />
       </section>
     </BasePage>
   )

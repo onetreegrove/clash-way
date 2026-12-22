@@ -11,9 +11,10 @@ import {
   type AggregatedData,
   type DataUsageType
 } from '@renderer/utils/dataUsage'
+import { toast } from '@renderer/components/base/toast'
 import { db } from '@renderer/utils/db'
 import { Button, Tab, Tabs } from '@heroui/react'
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { calcTraffic } from '@renderer/utils/calc'
 import { CgTrash } from 'react-icons/cg'
@@ -54,14 +55,18 @@ const TrafficPage: React.FC = () => {
   const [totalStats, setTotalStats] = useState({ upload: 0, download: 0, total: 0, count: 0 })
   const [bucketSizeMs, setBucketSizeMs] = useState(60 * 60 * 1000)
 
+  const generation = useRef(0)
   const load = useCallback(async () => {
+    const current = ++generation.current
     const { start, end, bucketSizeMs: bms } = getTimeRange(timeRange)
     setBucketSizeMs(bms)
 
+    const logs = await db.query(start, end)
     const [agg, trend] = await Promise.all([
-      getAggregatedData(activeView, start, end),
-      getTrafficTrend(start, end, bms)
+      getAggregatedData(activeView, start, end, logs),
+      getTrafficTrend(start, end, bms, logs)
     ])
+    if (current !== generation.current) return
 
     setRankings(agg)
     setTrendData(trend)
@@ -86,7 +91,7 @@ const TrafficPage: React.FC = () => {
   useEffect(() => {
     // Synchronize the external history store and reset the selection on filter changes.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    load()
+    void load().catch((e) => toast.error(String(e)))
   }, [load])
 
   const handleSelectRow = useCallback(
@@ -132,9 +137,15 @@ const TrafficPage: React.FC = () => {
   )
 
   const handleClearAll = useCallback(async () => {
-    await db.clearAll()
-    await load()
-  }, [load])
+    if (!window.confirm(t('traffic.clearAll') + '?')) return
+    window.dispatchEvent(new Event('traffic-clear'))
+    try {
+      await db.clearAll()
+      await load()
+    } catch (e) {
+      toast.error(String(e))
+    }
+  }, [load, t])
 
   const timeRangeLabel: Record<TimeRange, string> = {
     '1h': t('traffic.timeRange.1h'),
@@ -164,6 +175,9 @@ const TrafficPage: React.FC = () => {
               <Tab key={r} title={timeRangeLabel[r]} />
             ))}
           </Tabs>
+          <Button size="sm" onPress={() => void load().catch((e) => toast.error(String(e)))}>
+            {t('common.refresh', 'Refresh')}
+          </Button>
           <Button
             size="sm"
             variant="light"
@@ -181,7 +195,7 @@ const TrafficPage: React.FC = () => {
         {/* Summary stats */}
         <div className="grid grid-cols-4 gap-2">
           {[
-            { label: t('traffic.sessions'), value: totalStats.count.toString() },
+            { label: t('extensions.samples', 'Records'), value: totalStats.count.toString() },
             { label: t('traffic.upload'), value: calcTraffic(totalStats.upload) },
             { label: t('traffic.download'), value: calcTraffic(totalStats.download) },
             { label: t('traffic.total'), value: calcTraffic(totalStats.total) }

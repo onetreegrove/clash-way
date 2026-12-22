@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag for a draft release. Leave blank to verify the selected commit only.
+        description: For a draft, select a v* tag and enter that same tag here. Leave blank to verify the selected commit only.
         required: false
         type: string
 
@@ -18,12 +18,16 @@ jobs:
   check:
     uses: ./.github/workflows/check.yml
     with:
-      ref: ${{ inputs.tag || github.sha }}
+      ref: ${{ github.sha }}
 
   build:
     needs: check
     name: Build ${{ matrix.arch }} DMG
     runs-on: ${{ matrix.runner }}
+    env:
+      DISTRIBUTE: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.tag == github.ref_name) }}
+      TARGET: ${{ matrix.target }}
+      ARCH: ${{ matrix.arch }}
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +47,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.sha }}
+          ref: ${{ github.sha }}
+
+      - name: Reject mismatched tag
+        if: inputs.tag != '' && env.DISTRIBUTE != 'true'
+        run: exit 1
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4
@@ -83,10 +91,51 @@ jobs:
           echo "${SIDECAR_SHA256}  src-tauri/bin/mihomo-${TARGET}" | shasum -a 256 -c -
           chmod 0755 "src-tauri/bin/mihomo-${TARGET}"
 
-      - name: Build unsigned macOS DMG
+      - name: Prepare pinned Sub-Store resources
+        run: bash scripts/prepare-substore.sh src-tauri/substore-runtime
+
+      - name: Sign nested executables for distribution
+        if: env.DISTRIBUTE == 'true'
         env:
-          TARGET: ${{ matrix.target }}
-        run: pnpm tauri build --target "${TARGET}" --no-sign --ci
+          SIDECAR_SHA256: ${{ matrix.sidecar_sha256 }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          CLASH_WAY_UPDATER_PUBKEY: ${{ vars.CLASH_WAY_UPDATER_PUBKEY }}
+        run: bash scripts/sign-macos.sh prepare
+
+      - name: Build native application
+        env:
+          PUBLIC_KEY: ${{ vars.CLASH_WAY_UPDATER_PUBKEY }}
+        run: |
+          set -euo pipefail
+          bundle=dmg
+          if [[ "$DISTRIBUTE" == true ]]; then
+            export CLASH_WAY_UPDATER_PUBKEY="$PUBLIC_KEY"
+            bundle=app
+          fi
+          pnpm tauri build --target "$TARGET" --bundles "$bundle" --no-sign --ci --config '{"bundle":{"resources":{"substore-runtime/":"substore/"}}}'
+
+      - name: Sign, notarize and staple the application and disk image
+        if: env.DISTRIBUTE == 'true'
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: bash scripts/sign-macos.sh package
+
+      - name: Verify update signature with an ephemeral key
+        if: env.DISTRIBUTE != 'true'
+        run: bash scripts/sign-update.sh
+
+      - name: Sign and verify release update archive
+        if: env.DISTRIBUTE == 'true'
+        env:
+          CLASH_WAY_UPDATER_PUBKEY: ${{ vars.CLASH_WAY_UPDATER_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bash scripts/sign-update.sh
 
       - name: Verify DMG executables, architecture, sidecar hash and minimum macOS version
         env:
@@ -113,7 +162,11 @@ jobs:
             test ! -L "${binaries}/${name}"
             lipo "${binaries}/${name}" -verify_arch "${ARCH}"
           done
-          echo "${SIDECAR_SHA256}  ${binaries}/mihomo" | shasum -a 256 -c -
+          resources="${tmp}/Clash Way.app/Contents/Resources/substore"
+          lipo "$resources/node" -verify_arch "$ARCH"
+          diff -qr src-tauri/substore-runtime "$resources"
+          bash scripts/smoke-substore.sh "$resources"
+          echo "${SIGNED_SHA:-$SIDECAR_SHA256}  ${binaries}/mihomo" | shasum -a 256 -c -
           otool -l "${binaries}/app" | grep -A3 LC_BUILD_VERSION | grep 'minos 13.0'
           plutil -lint "${tmp}/Clash Way.app/Contents/Info.plist"
           echo "Runner $(uname -m), target ${ARCH}"
@@ -128,6 +181,15 @@ jobs:
         with:
           name: clash-way-macos-${{ matrix.arch }}
           path: src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload production updates
+        if: env.DISTRIBUTE == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: clash-way-macos-updates-${{ matrix.arch }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/updates/*
           if-no-files-found: error
           retention-days: 14
 
@@ -148,17 +210,35 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Publish unsigned macOS artifacts
+      - name: Generate update metadata and checksums
+        working-directory: release-assets
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+          version = os.environ["TAG"][1:]
+          platforms = {}
+          for arch in ["aarch64", "x86_64"]:
+              name = f"clash-way-{version}-{arch}.app.tar.gz"
+              assert pathlib.Path(name).is_file()
+              platforms[f"darwin-{arch}"] = {
+                  "url": f"https://github.com/onetreegrove/clash-way/releases/download/v{version}/{name}",
+                  "signature": pathlib.Path(name + ".sig").read_text().strip()
+              }
+          pathlib.Path("latest.json").write_text(json.dumps({"version":version,"platforms":platforms}))
+          PY
+          sha256sum *.dmg *.app.tar.gz latest.json > SHA256SUMS
+
+      - name: Create draft with notarized disk images and signed updates
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          name: Clash Way ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          tag_name: ${{ github.ref_name }}
+          name: Clash Way ${{ github.ref_name }}
           body: |
-            Unsigned macOS 13+ DMG release for Apple Silicon and Intel.
-
-            Developer ID signing and Apple notarization are intentionally disabled for this phase.
+            macOS 13+ for Apple Silicon and Intel. Download the DMG matching your Mac.
           draft: true
           prerelease: false
           fail_on_unmatched_files: true
-          files: release-assets/*.dmg
+          files: release-assets/*

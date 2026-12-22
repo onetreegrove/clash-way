@@ -1,130 +1,54 @@
-import {
-  Button,
-  Code,
-  Modal,
-  ModalBody,
-  ModalContent,
-  ModalFooter,
-  ModalHeader
-} from '@heroui/react'
-import { toast } from '@renderer/components/base/toast'
-import ReactMarkdown from 'react-markdown'
-import React, { useState, useEffect } from 'react'
-import { downloadAndInstallUpdate, listenIpc } from '@renderer/utils/ipc'
+import { Button, Modal, ModalContent, ModalHeader, ModalBody, ModalFooter } from '@heroui/react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { manageListenerRegistration } from '@renderer/platform/tauri'
+import { invokeCommand } from '@renderer/platform/tauri'
+import { toast } from '@renderer/components/base/toast'
 
-interface Props {
+export interface Release {
   version: string
   changelog: string
-  onClose: () => void
+  manual?: boolean
 }
 
-const UpdaterModal: React.FC<Props> = (props) => {
-  const { version, changelog, onClose } = props
-  const [downloading, setDownloading] = useState(false)
-  const [progress, setProgress] = useState<{
-    status: 'downloading' | 'verifying'
-    percent?: number
-  } | null>(null)
+export default function UpdaterModal({
+  version,
+  changelog,
+  manual,
+  onClose
+}: Release & { onClose: () => void }): React.JSX.Element {
   const { t } = useTranslation()
-
-  useEffect(() => {
-    const handler = (value: { status: 'downloading' | 'verifying'; percent?: number }): void => {
-      setProgress(value)
+  const [busy, setBusy] = useState(false)
+  const install = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      if (manual) await invokeCommand('open_release')
+      else await invokeCommand('install_update', { version })
+      onClose()
+    } catch (error) {
+      toast.error(String(error))
+    } finally {
+      setBusy(false)
     }
-    return manageListenerRegistration(
-      listenIpc<{ status: 'downloading' | 'verifying'; percent?: number }>(
-        'updater://download-progress',
-        handler
-      ),
-      'updater://download-progress'
-    )
-  }, [])
-
+  }
   return (
     <Modal
-      backdrop="blur"
-      classNames={{ backdrop: 'top-[48px]' }}
-      hideCloseButton
-      isOpen={true}
-      onOpenChange={onClose}
+      isOpen
+      isDismissable={!busy}
+      hideCloseButton={busy}
+      onClose={onClose}
       scrollBehavior="inside"
     >
-      <ModalContent className="h-full w-[calc(100%-100px)]">
-        <ModalHeader className="flex justify-between app-drag">
-          <div>{t('common.updater.versionReady', { version })}</div>
-          <Button
-            color="primary"
-            size="sm"
-            className="flex app-nodrag"
-            onPress={() => {
-              open(`https://github.com/mihomo-party-org/mihomo-party/releases/tag/v${version}`)
-            }}
-          >
-            {t('common.updater.goToDownload')}
-          </Button>
-        </ModalHeader>
-        <ModalBody className="h-full">
-          <div className="markdown-body select-text">
-            <ReactMarkdown
-              components={{
-                a: ({ ...props }) => <a target="_blank" className="text-primary" {...props} />,
-                code: ({ children }) => <Code size="sm">{children}</Code>,
-                h3: ({ ...props }) => <h3 className="text-lg font-bold" {...props} />,
-                li: ({ children }) => <li className="list-disc list-inside">{children}</li>
-              }}
-            >
-              {changelog}
-            </ReactMarkdown>
-          </div>
+      <ModalContent>
+        <ModalHeader>Clash Way v{version}</ModalHeader>
+        <ModalBody>
+          <p className="whitespace-pre-wrap break-words">{changelog}</p>
         </ModalBody>
-        <ModalFooter className="flex-col gap-2 items-stretch">
-          {downloading && progress && (
-            <div className="flex flex-col gap-1">
-              <div className="w-full bg-default-200 rounded-full h-1.5">
-                <div
-                  className="bg-primary h-1.5 rounded-full transition-all duration-300"
-                  style={{
-                    width: `${progress.status === 'verifying' ? 100 : (progress.percent ?? 0)}%`
-                  }}
-                />
-              </div>
-              <p className="text-xs text-foreground-400 text-center">
-                {progress.status === 'verifying'
-                  ? t('common.updater.verifying')
-                  : `${progress.percent ?? 0}%`}
-              </p>
-            </div>
-          )}
-          <div className="flex justify-end gap-2">
-            <Button size="sm" variant="light" onPress={onClose}>
-              {t('common.cancel')}
-            </Button>
-            <Button
-              size="sm"
-              color="primary"
-              isLoading={downloading}
-              onPress={async () => {
-                try {
-                  setDownloading(true)
-                  await downloadAndInstallUpdate(version)
-                  onClose()
-                } catch (e) {
-                  toast.detailedError(String(e))
-                } finally {
-                  setDownloading(false)
-                  setProgress(null)
-                }
-              }}
-            >
-              {t('common.updater.update')}
-            </Button>
-          </div>
+        <ModalFooter>
+          <Button color="primary" isLoading={busy} onPress={() => void install()}>
+            {manual ? 'GitHub Releases' : t('extensions.install', 'Verify, install and quit')}
+          </Button>
         </ModalFooter>
       </ModalContent>
     </Modal>
   )
 }
-
-export default UpdaterModal

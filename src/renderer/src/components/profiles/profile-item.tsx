@@ -120,7 +120,7 @@ const ProfileItem: React.FC<Props> = (props) => {
         className: 'text-danger'
       } as MenuItem
     ]
-    if (info.type === 'remote' && info.url) {
+    if (info.type === 'remote' && info.url && !info.substore) {
       list.unshift({
         key: 'show-qrcode',
         label: t('profiles.qrCode.show'),
@@ -289,7 +289,7 @@ const ProfileItem: React.FC<Props> = (props) => {
                 {info?.name}
               </h3>
               <div className="flex">
-                {info.type === 'remote' && !info.substore && (
+                {info.type === 'remote' && (
                   <Button
                     size="sm"
                     variant="light"

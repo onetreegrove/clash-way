@@ -1,105 +1,118 @@
 import { Button } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
-import { useAppConfig } from '@renderer/hooks/use-app-config'
-import {
-  subStoreFrontendPort,
-  subStorePort,
-  startSubStoreFrontendServer,
-  startSubStoreBackendServer,
-  stopSubStoreFrontendServer,
-  stopSubStoreBackendServer,
-  downloadSubStore
-} from '@renderer/utils/ipc'
-import React, { useEffect, useState } from 'react'
-import { HiExternalLink } from 'react-icons/hi'
+import { useProfileConfig } from '@renderer/hooks/use-profile-config'
+import { invokeCommand } from '@renderer/platform/tauri'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { IoMdCloudDownload } from 'react-icons/io'
+import { toast } from '@renderer/components/base/toast'
 
-const SubStore: React.FC = () => {
+interface Session {
+  url: string
+  entries: { name: string; path: string }[]
+}
+export default function SubStore(): React.JSX.Element {
   const { t } = useTranslation()
-  const { appConfig } = useAppConfig()
-  const { useCustomSubStore, customSubStoreUrl } = appConfig || {}
-  const [backendPort, setBackendPort] = useState<number | undefined>()
-  const [frontendPort, setFrontendPort] = useState<number | undefined>()
-  const [isUpdating, setIsUpdating] = useState(false)
-  useEffect(() => {
-    let active = true
-    void Promise.all([subStorePort(), subStoreFrontendPort()])
-      .then(([backend, frontend]) => {
-        if (!active) return
-        setBackendPort(backend)
-        setFrontendPort(frontend)
-      })
-      .catch(console.error)
-    return () => {
-      active = false
+  const { addProfileItem } = useProfileConfig()
+  const [session, setSession] = useState<Session>()
+  const [path, setPath] = useState('')
+  const [busy, setBusy] = useState(false)
+  const run = async (action: () => Promise<void>): Promise<void> => {
+    setBusy(true)
+    try {
+      await action()
+    } catch (e) {
+      toast.error(String(e))
+    } finally {
+      setBusy(false)
     }
-  }, [useCustomSubStore])
-
-  if (!useCustomSubStore && !backendPort) return null
-  if (!frontendPort) return null
+  }
   return (
-    <>
-      <BasePage
-        title={t('substore.title')}
-        header={
-          <div className="flex gap-2">
+    <BasePage
+      title="Sub-Store"
+      header={
+        <div className="app-nodrag flex gap-2">
+          <Button
+            size="sm"
+            isLoading={busy}
+            onPress={() =>
+              void run(async () => {
+                setSession(await invokeCommand<Session>('open_substore'))
+                setPath('')
+              })
+            }
+          >
+            {session ? t('common.refresh', 'Refresh') : t('common.start', 'Start')}
+          </Button>
+          {session && (
             <Button
-              title={t('substore.checkUpdate')}
-              isIconOnly
               size="sm"
-              className="app-nodrag"
-              variant="light"
-              isLoading={isUpdating}
-              onPress={async () => {
-                try {
-                  new Notification(t('substore.updating'))
-                  setIsUpdating(true)
-                  await downloadSubStore()
-                  await stopSubStoreBackendServer()
-                  await startSubStoreBackendServer()
-                  await new Promise((resolve) => setTimeout(resolve, 1000))
-                  setFrontendPort(0)
-                  await stopSubStoreFrontendServer()
-                  await startSubStoreFrontendServer()
-                  setBackendPort(await subStorePort())
-                  setFrontendPort(await subStoreFrontendPort())
-                  new Notification(t('substore.updateCompleted'))
-                } catch (e) {
-                  new Notification(`${t('substore.updateFailed')}: ${e}`)
-                } finally {
-                  setIsUpdating(false)
-                }
-              }}
+              isDisabled={busy}
+              onPress={() =>
+                void run(async () => {
+                  await invokeCommand('stop_substore')
+                  setSession(undefined)
+                })
+              }
             >
-              <IoMdCloudDownload className="text-lg" />
+              {t('common.stop', 'Stop')}
             </Button>
-
-            <Button
-              title={t('substore.openInBrowser')}
-              isIconOnly
-              size="sm"
-              className="app-nodrag"
-              variant="light"
-              onPress={() => {
-                open(
-                  `http://127.0.0.1:${frontendPort}?api=${useCustomSubStore ? customSubStoreUrl : `http://127.0.0.1:${backendPort}`}`
-                )
-              }}
+          )}
+        </div>
+      }
+    >
+      {session ? (
+        <div className="flex flex-col h-full gap-2">
+          <div className="flex gap-2">
+            <select
+              className="flex-1 min-w-0 rounded-lg bg-default-100 px-2"
+              aria-label="Sub-Store"
+              value={path}
+              onChange={(e) => setPath(e.target.value)}
             >
-              <HiExternalLink className="text-lg" />
+              <option value="">Sub-Store</option>
+              {session.entries.map((item) => (
+                <option key={item.path} value={item.path}>
+                  {item.path}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              color="primary"
+              isDisabled={busy || !path}
+              onPress={() =>
+                void run(async () => {
+                  const item = session.entries.find((entry) => entry.path === path)
+                  if (!item) return
+                  await addProfileItem({
+                    type: 'remote',
+                    name: item.name,
+                    url: path,
+                    substore: true
+                  })
+                  toast.success(t('common.success', 'Success'))
+                })
+              }
+            >
+              {t('common.import', 'Import')}
             </Button>
           </div>
-        }
-      >
-        <iframe
-          className="w-full h-full"
-          allow="clipboard-write; clipboard-read"
-          src={`http://127.0.0.1:${frontendPort}?api=${useCustomSubStore ? customSubStoreUrl : `http://127.0.0.1:${backendPort}`}`}
-        />
-      </BasePage>
-    </>
+          <iframe
+            title="Sub-Store"
+            className="w-full flex-1"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"
+            referrerPolicy="no-referrer"
+            src={session.url}
+          />
+        </div>
+      ) : (
+        <p className="p-4 text-default-500">
+          {t(
+            'extensions.substoreHint',
+            'Start Sub-Store to manage subscriptions locally. Only run scripts you trust. Refresh the list after saving a subscription.'
+          )}
+        </p>
+      )}
+    </BasePage>
   )
 }
-
-export default SubStore

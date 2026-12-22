@@ -1,12 +1,12 @@
 import { Button } from '@heroui/react'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
-import { checkUpdate } from '@renderer/utils/ipc'
+import { invokeCommand } from '@renderer/platform/tauri'
 import React, { useState } from 'react'
 import useSWR from 'swr'
 import { platform } from '@renderer/utils/init'
 import { MdNewReleases } from 'react-icons/md'
 import UpdaterModal from './updater-modal'
-import { automaticUpdatesAvailable } from '@renderer/platform/features'
+import type { Release } from './updater-modal'
 
 interface Props {
   iconOnly?: boolean
@@ -18,10 +18,11 @@ const UpdaterButton: React.FC<Props> = (props) => {
   const { autoCheckUpdate, useWindowFrame = false } = appConfig || {}
   const [openModal, setOpenModal] = useState(false)
   const { data: latest } = useSWR(
-    autoCheckUpdate && automaticUpdatesAvailable ? 'checkUpdate' : undefined,
-    autoCheckUpdate ? checkUpdate : (): undefined => {},
+    autoCheckUpdate ? 'checkUpdate' : null,
+    () => invokeCommand<Release | null>('check_update', { manual: false }),
     {
-      refreshInterval: 1000 * 60 * 10
+      refreshInterval: 1000 * 60 * 60 * 6,
+      revalidateOnFocus: false
     }
   )
   if (!latest) return null

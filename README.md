@@ -12,6 +12,7 @@ Clash Party / Mihomo Party 的 macOS Tauri 2 迁移项目。使用 React 19、Ty
 pnpm install --frozen-lockfile
 rustup component add rustfmt clippy
 bash scripts/download-mihomo.sh
+bash scripts/prepare-substore.sh src-tauri/substore-runtime
 pnpm tauri dev
 ```
 
@@ -31,9 +32,28 @@ cargo test --locked
 
 前端检查涵盖格式、ESLint、类型、测试和两个入口的构建。格式化范围不包含历史 Electron 源码、用户文档和 Rust 生成目录。
 
-使用 `pnpm tauri build --no-sign` 构建本机测试包。发布工作流在检查通过后生成双架构未签名 DMG；Developer ID 签名、公证与完整功能验收尚需单独完成。
+在 GitHub Actions 的 Release 工作流中选择分支并留空 tag，可对本次提交运行检查，分别生成 arm64 与 x86_64 的 DMG。工作流只上传通过验证的 DMG，保留 14 天。每个原生 runner 挂载镜像、校验架构和内核摘要、运行覆写和 Sub-Store 冒烟测试，并使用临时密钥验证更新归档签名和篡改拒绝。测试包没有 Developer ID 签名，也不会信任临时密钥。
 
-在 GitHub Actions 的 Release 工作流中选择分支并留空 tag，可对本次提交运行检查，分别生成 arm64 与 x86_64 的 DMG。工作流只上传验证通过的构建产物，保留 14 天。推送版本标签或手动填写现有标签才会创建 Release 草稿。
+## 网络、流量和 Sub-Store
+
+网络拓扑使用 Mihomo 实时连接。点击查询公网 IP 或测延迟会向所选服务发起请求。流量历史按来源、域名、进程和出口在 WebView 的 IndexedDB 中记录，约每 5 秒合并写入。待写队列最多 1 万项，数据库最多保留最近 30 天内的 15 万条聚合记录。压力过大时会丢弃较早记录。可在设置中关闭采集并在流量页清空历史。
+
+Sub-Store 使用随包附带的 Node.js 22 和固定版本的前后端，仅绑定回环地址。首次需手动启动，保存订阅或集合后点击刷新并选择导入。已导入的订阅可在订阅页刷新，刷新时服务会按需启动。关闭设置中的 Sub-Store 开关可停用服务。只运行可信的订阅脚本，脚本可以访问 Sub-Store 数据和网络。
+
+## 备份与恢复
+
+设置页支持本地 .age 文件、HTTPS WebDAV 文件地址和 GitHub Gist。三种方式都使用 age 密码加密。Gist 留空 ID 会新建不公开的 Gist，备份后请保存返回的 ID。密码和本次输入的远端凭据不持久化。归档上限 32 MiB，Gist 限 700 KiB。覆盖远端文件前请确认目标。
+
+仅包含应用设置、受控内核配置、订阅文件及覆写。流量历史、运行态、独立 Sub-Store 工作目录和系统授权不在备份内。恢复前关闭系统代理并停止内核。应用会验证归档和候选配置，保留写入前的回滚记录，成功后退出。重新打开后请复核系统代理、TUN 和脚本信任设置。
+
+## 发布和更新
+
+正式构建只从版本号匹配的 v* 标签执行。可推送标签，或在 Release 工作流中选中该标签并填写同名 tag。两种方式均只创建 GitHub Release 草稿，需人工发布为最新正式版本后才可更新。正式构建缺少凭据时会失败。
+
+- GitHub Actions Variables 需要 `APPLE_SIGNING_IDENTITY`、`APPLE_TEAM_ID` 和 `CLASH_WAY_UPDATER_PUBKEY`（Tauri 公钥文件内容）。
+- Secrets 需要 `APPLE_CERTIFICATE`（Base64 编码的 Developer ID Application P12）、`APPLE_CERTIFICATE_PASSWORD`、`APPLE_ID`、`APPLE_PASSWORD`（应用专用密码）、`TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+- 流程先验证上游 Mihomo 摘要，再签名并固定签名后的内核摘要。应用与 DMG 分别公证并装订票据。两种架构都通过校验后生成 latest.json、更新归档、签名及 SHA256SUMS。
+- 内置正式公钥的客户端定期检查最新版本，用户确认后下载、验签并安装，完成后退出。没有公钥时只允许手动查询 GitHub Release。
 
 ## 使用覆写和桌面功能
 

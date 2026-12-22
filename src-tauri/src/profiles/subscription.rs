@@ -6,7 +6,7 @@ const MAX_BYTES: usize = 10 * 1024 * 1024;
 
 pub(super) fn url(item: &Map<String, Value>) -> Result<url::Url, String> {
     if item.get("substore") == Some(&Value::Bool(true)) {
-        return Err("Sub-Store subscriptions are not supported yet".into());
+        return Err("Sub-Store requires a local session".into());
     }
     item.get("url")
         .and_then(Value::as_str)
@@ -36,8 +36,22 @@ fn validate_body(body: &str) -> Result<(), String> {
 pub(super) async fn download(
     item: &mut Map<String, Value>,
     config: &ConfigState,
+    app: Option<&AppHandle>,
 ) -> Result<String, String> {
-    let body = fetch_text(item, config).await?;
+    let body = if item.get("substore") == Some(&Value::Bool(true)) {
+        let path = item.get("url").and_then(Value::as_str).unwrap_or_default();
+        let target = crate::substore::resolve(app.ok_or("Missing session")?, path).await?;
+        let mut session = Map::new();
+        let content = request_text(&mut session, config, target, true).await?;
+        for field in ["updated", "extra"] {
+            if let Some(value) = session.remove(field) {
+                item.insert(field.into(), value);
+            }
+        }
+        content
+    } else {
+        fetch_text(item, config).await?
+    };
     validate_body(&body)?;
     Ok(body)
 }
@@ -46,7 +60,16 @@ pub(super) async fn fetch_text(
     item: &mut Map<String, Value>,
     config: &ConfigState,
 ) -> Result<String, String> {
-    let url = url(item)?;
+    let target = url(item)?;
+    request_text(item, config, target, false).await
+}
+
+async fn request_text(
+    item: &mut Map<String, Value>,
+    config: &ConfigState,
+    url: url::Url,
+    local: bool,
+) -> Result<String, String> {
     let app = config.app_config()?;
     let timeout = item
         .get("updateTimeout")
@@ -78,6 +101,9 @@ pub(super) async fn fetch_text(
                 attempt.follow()
             }
         }));
+    if local {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
     if item
         .get("useProxy")
         .and_then(Value::as_bool)
@@ -170,6 +196,7 @@ pub(super) async fn fetch_text(
 }
 
 pub(super) async fn refresh(
+    app: &AppHandle,
     state: &ProfileState,
     config: &ConfigState,
     core: &CoreState,
@@ -187,7 +214,7 @@ pub(super) async fn refresh(
         return Err("Only remote profiles can be refreshed".into());
     }
     let mut item = previous.as_object().cloned().ok_or("Invalid profile")?;
-    let content = download(&mut item, config).await?;
+    let content = download(&mut item, config, Some(app)).await?;
     let _lock = state.lock_mutations().await;
     state.recover_pending_transaction(config)?;
     let index = config.profile_index()?;
@@ -247,7 +274,7 @@ mod tests {
             let _ = stream.read(&mut buffer).await.unwrap();
             stream.write_all(b"HTTP/1.1 200 OK\r\nSubscription-Userinfo: upload=11; total=99\r\nConnection: close\r\n\r\nproxies: [{name: example, type: direct}]\n").await.unwrap();
         });
-        let result = download(&mut item, &config).await.unwrap();
+        let result = download(&mut item, &config, None).await.unwrap();
         server.await.unwrap();
         assert!(result.contains("example"));
         assert_eq!(item["extra"]["upload"], 11);

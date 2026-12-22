@@ -93,6 +93,7 @@ async fn cleanup(app: AppHandle) -> Result<(), String> {
     core.begin_shutdown();
     tun.begin_shutdown();
     proxy.begin_shutdown();
+    app.state::<crate::substore::Service>().stop().await;
     let mut errors = Vec::new();
 
     if let Err(error) = proxy.shutdown_session().await {

@@ -1,6 +1,6 @@
 import BasePage from '@renderer/components/base/base-page'
 import NetworkTopologyCard from '@renderer/components/network/network-topology'
-import React, { useState, useEffect, useCallback, useMemo } from 'react'
+import React, { useState, useCallback, useMemo } from 'react'
 import { Button, Select, SelectItem, Chip, Tooltip, Input } from '@heroui/react'
 import {
   DndContext,
@@ -23,7 +23,7 @@ import {
 } from 'react-icons/io5'
 import { IoMdGlobe, IoMdPulse } from 'react-icons/io'
 import { useTranslation } from 'react-i18next'
-import { fetchIPInfo, measureLatency } from '@renderer/utils/ipc'
+import { invokeCommand } from '@renderer/platform/tauri'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useDraftState } from '@renderer/hooks/use-draft-state'
 
@@ -289,7 +289,7 @@ const IPPage: React.FC = () => {
   // latency state: map from url -> result
   const [latencyResults, setLatencyResults] = useState<Record<string, LatencyResult>>({})
   const [testingLatency, setTestingLatency] = useState(false)
-  const appConfigLoaded = appConfig !== undefined
+
   const [cardOrder, setCardOrder] = useDraftState(
     appConfig?.networkInfoCardOrder,
     mergeNetworkInfoCardOrder
@@ -422,7 +422,7 @@ const IPPage: React.FC = () => {
     await Promise.all(
       latencyTargets.map(async (target) => {
         try {
-          const latency = await measureLatency(target.url)
+          const latency = await invokeCommand<number>('measure_latency', { url: target.url })
           setLatencyResults((prev) => ({
             ...prev,
             [target.url]: { latency, status: latency !== null ? 'success' : 'error' }
@@ -437,13 +437,6 @@ const IPPage: React.FC = () => {
     )
     setTestingLatency(false)
   }, [latencyTargets])
-
-  useEffect(() => {
-    if (!appConfigLoaded) return
-    // An external measurement starts here; publish its pending state immediately.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    testAllLatencies()
-  }, [appConfigLoaded, testAllLatencies])
 
   const averageLatency = (() => {
     const successes = latencyTargets
@@ -462,7 +455,7 @@ const IPPage: React.FC = () => {
       setLoading(true)
       setError(null)
       try {
-        const data = await fetchIPInfo(IP_ENDPOINTS[target])
+        const data = await invokeCommand('fetch_ip_info', { url: IP_ENDPOINTS[target] })
         setIpInfo(parseProvider(target, data as Record<string, unknown>))
         if (p) {
           setProvider(p)
@@ -477,13 +470,6 @@ const IPPage: React.FC = () => {
     },
     [patchAppConfig, provider, t]
   )
-
-  useEffect(() => {
-    // Start the initial network request with its loading indicator.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    fetchIP()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   const handleCopy = useCallback(() => {
     if (!ipInfo?.ip) return

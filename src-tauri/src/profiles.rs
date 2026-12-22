@@ -1,3 +1,4 @@
+pub(crate) mod backup;
 mod overrides;
 mod subscription;
 use crate::{
@@ -1294,7 +1295,9 @@ fn atomic_write(destination: &Path, contents: &[u8]) -> Result<(), String> {
         PROFILE_WRITE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     ));
     let result = (|| {
+        use std::os::unix::fs::OpenOptionsExt;
         let mut file = OpenOptions::new()
+            .mode(0o600)
             .create_new(true)
             .write(true)
             .open(&temporary)
@@ -1365,7 +1368,7 @@ pub async fn add_profile_item(
         .cloned()
         .ok_or("profile item must be an object")?;
     if item.get("type").and_then(Value::as_str) == Some("remote") {
-        let content = subscription::download(&mut item, &config).await?;
+        let content = subscription::download(&mut item, &config, Some(&app)).await?;
         item.insert("file".into(), Value::String(content));
     }
     let _lock = state.mutation_lock.lock().await;
@@ -1401,7 +1404,7 @@ pub async fn refresh_profile_item(
     core: State<'_, CoreState>,
     id: String,
 ) -> Result<Value, String> {
-    let index = subscription::refresh(&state, &config, &core, &id).await?;
+    let index = subscription::refresh(&app, &state, &config, &core, &id).await?;
     app.emit("config://profiles-changed", &index)
         .map_err(|e| e.to_string())?;
     Ok(index)
@@ -1422,7 +1425,11 @@ pub async fn update_profile_item(
         .cloned()
         .ok_or_else(|| "profile item must be an object".to_string())?;
     if item.get("type").and_then(Value::as_str) == Some("remote") {
-        subscription::url(&item)?;
+        if item.get("substore") == Some(&Value::Bool(true)) {
+            crate::substore::validate(item.get("url").and_then(Value::as_str).unwrap_or_default())?;
+        } else {
+            subscription::url(&item)?;
+        }
     }
     let previous = config.profile_index()?;
     let next = state.metadata_candidate(&config, item)?;

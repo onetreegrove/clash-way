@@ -6,18 +6,21 @@ mod core;
 mod desktop;
 mod exit;
 mod migration;
+mod network;
 mod override_js;
 #[cfg(target_os = "macos")]
 mod power;
 mod profiles;
 mod server;
 pub mod sub;
+mod substore;
 mod sys;
 #[cfg(target_os = "macos")]
 mod tray;
 #[allow(dead_code)] // Task 1 protocol is wired into CoreState by the next TUN task.
 #[cfg(target_os = "macos")]
 mod tun;
+mod update;
 
 use std::path::PathBuf;
 use tauri::Manager;
@@ -95,9 +98,19 @@ pub fn run() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(desktop::WindowShortcut::default())
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(substore::Service::default())
         .manage(sys::SystemProxyState::new())
         .manage(exit::ExitCoordinator::new())
         .invoke_handler(tauri::generate_handler![
+            profiles::backup::transfer_backup,
+            update::check_update,
+            update::open_release,
+            update::install_update,
+            network::fetch_ip_info,
+            network::measure_latency,
+            substore::open_substore,
+            substore::stop_substore,
             sys::set_widget_mouse_passthrough,
             sys::apply_system_proxy,
             sys::save_system_proxy_settings,
@@ -166,6 +179,7 @@ pub fn run() {
         ])
         .setup(move |app| {
             let app_data_dir = app.path().app_data_dir()?;
+            profiles::backup::recover(&app_data_dir).map_err(std::io::Error::other)?;
             let migration_state = migration::LegacyMigrationState::new(
                 app_data_dir.clone(),
                 std::env::var_os("HOME")

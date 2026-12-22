@@ -476,7 +476,7 @@ impl CoreState {
         self.snapshot_locked(&inner)
     }
 
-    async fn snapshot(&self) -> Result<CoreSnapshot, String> {
+    pub(crate) async fn snapshot(&self) -> Result<CoreSnapshot, String> {
         let mut inner = self.inner.lock().await;
         let transitioned = refresh_unexpected_exit(&mut inner)?;
         let snapshot = self.snapshot_locked(&inner);
@@ -3087,7 +3087,7 @@ while True:
         pass
     finally:
         connection.close()
-    if {exits_after_first_health_check}:
+    if '{exits_after_first_health_check}' == 'true':
         time.sleep(0.5)
         break
 PY
@@ -3101,13 +3101,10 @@ PY
 
     fn fake_core_rejecting_global_runtime(path: &Path) {
         fake_core(path, false);
-        let script = fs::read_to_string(path)
-            .unwrap()
-            .replace("if false:", "if False:")
-            .replace(
-                "port=$(sed",
-                "if grep -q '^mode: global$' \"$config\"; then exit 9; fi\nport=$(sed",
-            );
+        let script = fs::read_to_string(path).unwrap().replace(
+            "port=$(sed",
+            "if grep -q '^mode: global$' \"$config\"; then exit 9; fi\nport=$(sed",
+        );
         fs::write(path, script).unwrap();
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }

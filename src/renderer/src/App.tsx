@@ -77,7 +77,7 @@ const App: React.FC = () => {
     ],
     lastSelectedSiderCard = 'proxy'
   } = appConfig || {}
-  useTrafficLogger(enableTrafficLogger)
+  useTrafficLogger(hasAppConfig && enableTrafficLogger)
   const narrowWidth = platform === 'darwin' ? 70 : 60
   const [order, setOrder] = useDraftState(appConfig?.siderOrder, () => mergeSiderOrder(siderOrder))
   const [siderWidthValue, setSiderWidthValue] = useDraftState(siderWidth, (width) => width)

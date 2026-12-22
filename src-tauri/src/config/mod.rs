@@ -50,7 +50,6 @@ pub struct ConfigStore {
 }
 
 impl ConfigStore {
-    #[cfg(test)]
     pub fn new(root: PathBuf) -> Self {
         Self::with_migration_gate(root, None)
     }
@@ -286,7 +285,6 @@ impl std::fmt::Display for ConfigPersistenceError {
 impl std::error::Error for ConfigPersistenceError {}
 
 impl ConfigState {
-    #[cfg(test)]
     pub fn new(root: PathBuf) -> Self {
         Self {
             store: ConfigStore::new(root),
@@ -470,6 +468,32 @@ impl ConfigState {
         let config = self.store.patch(ConfigKind::App, patch)?;
         self.app_revision.fetch_add(1, Ordering::SeqCst);
         Ok(Some(config))
+    }
+
+    pub(crate) fn backup_settings(&self) -> Result<(Value, Value), String> {
+        let _command = self.lock_mutations()?;
+        Ok((
+            self.store.get(ConfigKind::App)?,
+            self.store.get(ConfigKind::Mihomo)?,
+        ))
+    }
+
+    pub(crate) fn commit_restore(
+        &self,
+        write: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let _command = self.lock_mutations()?;
+        let _store = self.store.lock()?;
+        if let Some(gate) = &self.store.migration_gate {
+            gate.allow_missing_config_initialization()?;
+        }
+        if self.store.get_or_initialize(ConfigKind::App)?["sysProxy"]["enable"] == true {
+            return Err("Disable system proxy before restoring".into());
+        }
+        write()?;
+        self.app_revision.fetch_add(1, Ordering::SeqCst);
+        self.mihomo_revision.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 
     pub(crate) fn override_index(&self) -> Result<Value, String> {

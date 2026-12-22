@@ -78,6 +78,22 @@ afterEach(() => {
 })
 
 describe('useTrafficLogger lifecycle', () => {
+  it('coalesces consecutive deltas without counting totals twice', async () => {
+    render(<TrafficLoggerProbe enabled />)
+    act(() => handler?.(connectionInfo('same.test', 1, 2)))
+    act(() => handler?.(connectionInfo('same.test', 4, 7)))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(db.addLogs).toHaveBeenCalledWith([
+      expect.objectContaining({ host: 'same.test', upload: 4, download: 7 })
+    ])
+  })
+  it('does not put cleared history back on the next flush', async () => {
+    render(<TrafficLoggerProbe enabled />)
+    act(() => handler?.(connectionInfo('before.test', 1, 2)))
+    window.dispatchEvent(new Event('traffic-clear'))
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(db.addLogs).not.toHaveBeenCalled()
+  })
   it('snapshots and flushes buffered traffic when the stream is invalidated', async () => {
     render(<TrafficLoggerProbe enabled />)
     expect(handler).toBeDefined()

@@ -157,33 +157,37 @@ const EditInfoModal: React.FC<Props> = (props) => {
                   onValueChange={(url) => setValues({ ...values, url })}
                 />
               </SettingItem>
-              <SettingItem title={t('profiles.editInfo.authToken')}>
-                <Input
-                  size="sm"
-                  type="password"
-                  autoComplete="off"
-                  className={inputWidth}
-                  aria-label={t('profiles.editInfo.authToken')}
-                  value={values.authToken ?? ''}
-                  onValueChange={(authToken) => setValues({ ...values, authToken })}
-                />
-              </SettingItem>
-              <SettingItem title={t('profiles.editInfo.userAgent')}>
-                <Input
-                  size="sm"
-                  className={inputWidth}
-                  aria-label={t('profiles.editInfo.userAgent')}
-                  value={values.userAgent ?? ''}
-                  onValueChange={(userAgent) => setValues({ ...values, userAgent })}
-                />
-              </SettingItem>
-              <SettingItem title={t('profiles.editInfo.useProxy')}>
-                <Switch
-                  aria-label={t('profiles.editInfo.useProxy')}
-                  isSelected={!!values.useProxy}
-                  onValueChange={(useProxy) => setValues({ ...values, useProxy })}
-                />
-              </SettingItem>
+              {!values.substore && (
+                <>
+                  <SettingItem title={t('profiles.editInfo.authToken')}>
+                    <Input
+                      size="sm"
+                      type="password"
+                      autoComplete="off"
+                      className={inputWidth}
+                      aria-label={t('profiles.editInfo.authToken')}
+                      value={values.authToken ?? ''}
+                      onValueChange={(authToken) => setValues({ ...values, authToken })}
+                    />
+                  </SettingItem>
+                  <SettingItem title={t('profiles.editInfo.userAgent')}>
+                    <Input
+                      size="sm"
+                      className={inputWidth}
+                      aria-label={t('profiles.editInfo.userAgent')}
+                      value={values.userAgent ?? ''}
+                      onValueChange={(userAgent) => setValues({ ...values, userAgent })}
+                    />
+                  </SettingItem>
+                  <SettingItem title={t('profiles.editInfo.useProxy')}>
+                    <Switch
+                      aria-label={t('profiles.editInfo.useProxy')}
+                      isSelected={!!values.useProxy}
+                      onValueChange={(useProxy) => setValues({ ...values, useProxy })}
+                    />
+                  </SettingItem>
+                </>
+              )}
               <SettingItem title={t('profiles.editInfo.autoUpdate')}>
                 <Switch
                   aria-label={t('profiles.editInfo.autoUpdate')}

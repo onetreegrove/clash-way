@@ -1,5 +1,5 @@
 import { Button, Card, CardBody, CardFooter, Progress, Switch, Tooltip } from '@heroui/react'
-import { mihomoProxyProviders } from '@renderer/utils/ipc'
+import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { calcTraffic, calcPercent } from '@renderer/utils/calc'
 import { useSortable } from '@dnd-kit/sortable'
@@ -8,7 +8,6 @@ import React, { useMemo } from 'react'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { MdOutlineDataUsage } from 'react-icons/md'
 import { useTranslation } from 'react-i18next'
-import useSWR from 'swr'
 import dayjs from '@renderer/utils/dayjs'
 
 interface Props {
@@ -28,15 +27,27 @@ const UsageCard: React.FC<Props> = (props) => {
   const navigate = useNavigate()
   const match = location.pathname.includes('/traffic')
 
-  const { data } = useSWR('mihomoProxyProviders', mihomoProxyProviders)
-
-  const providers = useMemo(() => {
-    if (!data?.providers) return []
-    return Object.values(data.providers).filter(
-      (p) => p.vehicleType !== 'Compatible' && p.subscriptionInfo && p.subscriptionInfo.Total > 0
-    )
-  }, [data])
-
+  const { profileConfig } = useProfileConfig()
+  const providers = useMemo(
+    () =>
+      (profileConfig?.items ?? []).flatMap(({ id, name, extra }) =>
+        extra && extra.total > 0
+          ? [
+              {
+                id,
+                name,
+                subscriptionInfo: {
+                  Upload: extra.upload,
+                  Download: extra.download,
+                  Total: extra.total,
+                  Expire: extra.expire
+                }
+              }
+            ]
+          : []
+      ),
+    [profileConfig]
+  )
   const {
     attributes,
     listeners,
@@ -137,7 +148,7 @@ const UsageCard: React.FC<Props> = (props) => {
                           : 'primary'
 
                     return (
-                      <div key={provider.name} className="mb-2 last:mb-0">
+                      <div key={provider.id} className="mb-2 last:mb-0">
                         <div className="flex justify-between text-xs mb-0.5">
                           <span className="font-medium text-ellipsis whitespace-nowrap overflow-hidden max-w-[55%]">
                             {provider.name}

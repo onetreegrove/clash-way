@@ -18,7 +18,7 @@ export function scheduleProfiles(
   onError: (message: string) => void
 ): () => void {
   const scheduled = items
-    .filter((item) => item.type === 'remote' && item.autoUpdate && !item.substore)
+    .filter((item) => item.type === 'remote' && item.autoUpdate)
     .map((item) => ({ item, due: nextUpdate(item.interval, item.updated || Date.now()) }))
   if (!scheduled.length) return () => {}
   let active = true

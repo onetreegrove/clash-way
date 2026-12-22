@@ -22,6 +22,13 @@ tauri = { version = "=2.11.5", features = ["tray-icon", "image-png"] }
 tauri-plugin-shell = "2.3.5"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
+age = "0.11"
+base64 = "0.22"
+semver = "1"
+minisign-verify = "0.2.5"
+rfd = {version="0.15",default-features=false}
+tempfile = "3"
 tauri-plugin-global-shortcut = "2"
 rquickjs = "0.11"
 axum = "0.7"
@@ -38,8 +45,6 @@ log = "0.4"
 libc = "0.2"
 tauri-plugin-log = "2.8.0"
 
-[dev-dependencies]
-tempfile = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cocoa = "0.25"
