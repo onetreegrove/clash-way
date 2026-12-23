@@ -191,7 +191,7 @@ export default function RuntimeSettings(): React.JSX.Element {
             {t('common.quit', 'Quit')}
           </Button>
         </div>
-        {platform === 'darwin' && (
+        {(platform === 'darwin' || platform === 'win32') && (
           <>
             <Switch
               isSelected={appConfig?.autoCheckUpdate ?? true}
@@ -200,10 +200,15 @@ export default function RuntimeSettings(): React.JSX.Element {
               {t('settings.autoCheckUpdate')}
             </Switch>
             <p className="text-sm text-default-500">
-              {t(
-                'extensions.updateHint',
-                'Automatic checks require a build with a release key. Other builds can check GitHub manually.'
-              )}
+              {platform === 'win32'
+                ? t(
+                    'windowsUpdate.hint',
+                    'Check for a new Windows version every six hours. Builds without a release key can only open GitHub Releases.'
+                  )
+                : t(
+                    'extensions.updateHint',
+                    'Automatic checks require a build with a release key. Other builds can check GitHub manually.'
+                  )}
             </p>
             <Button
               isLoading={checking}
@@ -215,7 +220,12 @@ export default function RuntimeSettings(): React.JSX.Element {
                       manual: true
                     })
                     if (next) setRelease(next)
-                    else toast.success(t('actions.update.upToDate.title'))
+                    else
+                      toast.success(
+                        platform === 'win32'
+                          ? t('windowsUpdate.none', 'No newer Windows package is available.')
+                          : t('actions.update.upToDate.title')
+                      )
                   } finally {
                     setChecking(false)
                   }

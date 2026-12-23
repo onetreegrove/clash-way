@@ -192,7 +192,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  windows:
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.tag == github.ref_name)
+    uses: ./.github/workflows/windows.yml
+    with:
+      distribute: true
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
   publish:
+    outputs:
+      release_id: ${{ steps.draft.outputs.id }}
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
       (github.event_name == 'workflow_dispatch' && inputs.tag != '')
@@ -230,6 +241,7 @@ jobs:
           sha256sum *.dmg *.app.tar.gz latest.json > SHA256SUMS
 
       - name: Create draft with notarized disk images and signed updates
+        id: draft
         uses: softprops/action-gh-release@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
@@ -241,3 +253,25 @@ jobs:
           prerelease: false
           fail_on_unmatched_files: true
           files: release-assets/*
+
+  attach-windows:
+    needs: [publish, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: clash-way-windows-updates
+          path: windows-update
+      - name: Attach only to the matching unpublished draft
+        working-directory: windows-update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.publish.outputs.release_id }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS-windows
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" | jq -e --arg tag "$TAG" '.draft and .tag_name == $tag'
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber *.exe *.exe.sig latest-windows.json SHA256SUMS-windows

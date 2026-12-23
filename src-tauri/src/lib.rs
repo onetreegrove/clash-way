@@ -125,6 +125,14 @@ pub fn run() {
             update::open_release,
             #[cfg(target_os = "macos")]
             update::install_update,
+            #[cfg(windows)]
+            windows::update::check_update,
+            #[cfg(windows)]
+            windows::update::open_release,
+            #[cfg(windows)]
+            windows::update::install_update,
+            #[cfg(windows)]
+            windows::update::cancel_update,
             network::fetch_ip_info,
             network::measure_latency,
             #[cfg(target_os = "macos")]
@@ -213,6 +221,8 @@ pub fn run() {
         ])
         .setup(move |app| {
             let app_data_dir = app.path().app_data_dir()?;
+            #[cfg(windows)]
+            windows::update::remove_previous_installer(app.handle());
             #[cfg(windows)]
             app.state::<sys::SystemProxyState>()
                 .recover_windows_proxy(&app_data_dir)?;

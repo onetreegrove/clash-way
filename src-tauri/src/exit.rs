@@ -59,7 +59,10 @@ impl ExitCoordinator {
                 SOFT_WARNING.as_secs()
             );
         });
-        match tokio::time::timeout(HARD_DEADLINE, cleanup).await {
+        let result = tokio::time::timeout(HARD_DEADLINE, cleanup).await;
+        #[cfg(windows)]
+        crate::windows::update::finish(&app, matches!(&result, Ok(Ok(()))));
+        match result {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
                 log::error!("application shutdown cleanup completed with errors: {error}")

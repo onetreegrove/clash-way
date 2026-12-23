@@ -2,6 +2,7 @@
 mod preferences;
 pub(crate) mod service;
 pub(crate) mod tun;
+pub(crate) mod update;
 mod uplink;
 use crate::{
     config::ConfigState, core::CoreState, migration::LegacyMigrationState, profiles::ProfileState,

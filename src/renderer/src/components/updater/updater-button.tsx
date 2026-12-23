@@ -10,6 +10,7 @@ import type { Release } from './updater-modal'
 
 interface Props {
   iconOnly?: boolean
+  children?: React.ReactNode
 }
 
 const UpdaterButton: React.FC<Props> = (props) => {
@@ -18,21 +19,21 @@ const UpdaterButton: React.FC<Props> = (props) => {
   const { autoCheckUpdate, useWindowFrame = false } = appConfig || {}
   const [openModal, setOpenModal] = useState(false)
   const { data: latest } = useSWR(
-    autoCheckUpdate ? 'checkUpdate' : null,
+    (autoCheckUpdate ?? (platform === 'win32' && !!appConfig)) ? 'checkUpdate' : null,
     () => invokeCommand<Release | null>('check_update', { manual: false }),
     {
       refreshInterval: 1000 * 60 * 60 * 6,
-      revalidateOnFocus: false
+      revalidateOnFocus: false,
+      ...(platform === 'win32' && { shouldRetryOnError: false })
     }
   )
-  if (!latest) return null
+  if (!latest) return <>{props.children}</>
 
   return (
     <>
       {openModal && (
         <UpdaterModal
-          version={latest.version}
-          changelog={latest.changelog}
+          {...latest}
           onClose={() => {
             setOpenModal(false)
           }}
@@ -53,7 +54,11 @@ const UpdaterButton: React.FC<Props> = (props) => {
         </Button>
       ) : (
         <Button
-          className={`fixed left-[85px] app-nodrag ${!useWindowFrame && platform === 'darwin' ? 'ml-[60px]' : ''}`}
+          className={
+            platform === 'win32'
+              ? 'ml-1 app-nodrag'
+              : `fixed left-[85px] app-nodrag ${!useWindowFrame && platform === 'darwin' ? 'ml-[60px]' : ''}`
+          }
           color="danger"
           size="sm"
           onPress={() => {

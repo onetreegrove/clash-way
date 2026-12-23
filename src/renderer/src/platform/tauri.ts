@@ -1,10 +1,16 @@
 import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event'
-import { invoke } from '@tauri-apps/api/core'
+import { Channel, invoke } from '@tauri-apps/api/core'
 
 export type EventHandler<T> = (payload: T) => void
 
 export function invokeCommand<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   return invoke<T>(command, args)
+}
+
+export function progressChannel<T>(handler: EventHandler<T>): Channel<T> {
+  const channel = new Channel<T>()
+  channel.onmessage = handler
+  return channel
 }
 
 export async function listenToEvent<T>(

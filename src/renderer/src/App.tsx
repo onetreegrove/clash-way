@@ -199,8 +199,9 @@ const App: React.FC = () => {
       {siderWidthValue === narrowWidth ? (
         <div style={{ width: `${narrowWidth}px` }} className="side h-full">
           <div className="app-drag flex justify-center items-center z-40 bg-transparent h-12.25">
-            {platform !== 'darwin' && <MihomoIcon className="h-8 leading-8 text-lg mx-px" />}
-            {platform === 'darwin' && <UpdaterButton iconOnly={true} />}
+            <UpdaterButton iconOnly>
+              {platform !== 'darwin' && <MihomoIcon className="h-8 leading-8 text-lg mx-px" />}
+            </UpdaterButton>
           </div>
           <div className="h-[calc(100%-110px)] overflow-y-auto no-scrollbar">
             <div className="h-full w-full flex flex-col gap-2">
@@ -238,7 +239,13 @@ const App: React.FC = () => {
             >
               <div className="flex ml-1">
                 <MihomoIcon className="h-8 leading-8 text-lg mx-px" />
-                <h3 className="text-lg font-bold leading-8">Clash Way</h3>
+                {platform === 'win32' ? (
+                  <UpdaterButton>
+                    <h3 className="text-lg font-bold leading-8">Clash Way</h3>
+                  </UpdaterButton>
+                ) : (
+                  <h3 className="text-lg font-bold leading-8">Clash Way</h3>
+                )}
               </div>
               {platform === 'darwin' && <UpdaterButton />}
               <Button
