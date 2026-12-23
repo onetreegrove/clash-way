@@ -1,6 +1,8 @@
 //! Windows always owns the direct Mihomo child, including elevated sessions.
+mod preferences;
 pub(crate) mod service;
 pub(crate) mod tun;
+mod uplink;
 use crate::{
     config::ConfigState, core::CoreState, migration::LegacyMigrationState, profiles::ProfileState,
 };
@@ -136,6 +138,7 @@ pub fn packaged_core(app: &AppHandle, data: PathBuf) -> Result<CoreState, String
 
 #[tauri::command]
 pub async fn recover_windows_on_webview_ready(
+    app: AppHandle,
     window: tauri::WebviewWindow,
     migration: State<'_, LegacyMigrationState>,
     profiles: State<'_, ProfileState>,
@@ -149,8 +152,8 @@ pub async fn recover_windows_on_webview_ready(
     let _guard = profiles.lock_mutations().await;
     profiles.recover_pending_transaction(&config)?;
     core.ensure_operation_with_runtime_config(profiles.selected_runtime_config(&config)?)
-        .await
-        .map(|_| ())
+        .await?;
+    tun::recover(&app, &profiles, &config, &core).await
 }
 
 fn create_job() -> Result<OwnedHandle, String> {

@@ -5,7 +5,8 @@
     "resources": { "bin/ClashWayTun.exe": "ClashWayTun.exe" },
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "windows-service/hooks.nsh"
       }
     }
   }

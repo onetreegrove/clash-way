@@ -97,3 +97,18 @@ foreach ($mode in 'manual', 'auto') {
         throw "Proxy settings not restored after forced $mode exit"
     }
 }
+
+
+# Use the installed helper and actual NSIS uninstaller on the disposable host.
+& $helper install
+if ($LASTEXITCODE -ne 0) { throw 'Installed helper did not register the service' }
+$registration = 'HKLM:\SYSTEM\CurrentControlSet\Services\ClashWayTun'
+Set-ItemProperty $registration -Name ClashWayProtocol -Value 1
+$upgrade = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S', '/UPDATE', "/D=$dest" -PassThru -Wait
+if ($upgrade.ExitCode -ne 0 -or (Get-ItemProperty $registration).ClashWayProtocol -ne 2) {
+    throw 'The installer did not upgrade the TUN service'
+}
+$uninstall = Start-Process -FilePath "$dest/uninstall.exe" -ArgumentList '/S', "_?=$dest" -PassThru -Wait
+if ($uninstall.ExitCode -ne 0 -or (Test-Path $registration) -or (Test-Path "$env:ProgramFiles/Clash Way TUN")) {
+    throw 'The NSIS uninstaller left the TUN service installed'
+}

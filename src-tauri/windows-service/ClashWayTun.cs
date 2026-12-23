@@ -1,5 +1,5 @@
 // Build with the inbox .NET Framework compiler. The SCM is the only IPC
-// endpoint. The service accepts a process ID and two loopback ports, never
+// endpoint. The service accepts a process ID and two loopback ports and validated TUN options, never
 // paths, user profiles, controller requests, scripts or command lines.
 using System;
 using System.ComponentModel;
@@ -32,10 +32,21 @@ internal sealed class ClashWayTun : ServiceBase
                 ServiceBase.Run(new ClashWayTun());
                 return 0;
             }
-            if (args.Length == 1 && (args[0] == "install" || args[0] == "remove")) {
+            if (args.Length == 1 && (args[0] == "install" || args[0] == "remove" ||
+                args[0] == "sync" || args[0] == "uninstall")) {
                 // Capture the original account before an over-the-shoulder UAC prompt.
                 string sid = WindowsIdentity.GetCurrent().User.Value;
-                using (var elevated = Process.Start(new ProcessStartInfo(Self, args[0] + " " + sid) {
+                string op = args[0];
+                if (op == "sync" || op == "uninstall") {
+                    if (Registry.GetValue(RegistryPath, "ImagePath", null) == null) return 0;
+                    string owner = Registry.GetValue(RegistryPath, "ClashWayOwner", null) as string;
+                    if (owner != null && owner != sid) return 0;
+                    if (op == "sync" && Current()) return 0;
+                    op = op == "sync" ? "upgrade" : "remove";
+                }
+                if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+                    return Main(new[] { op, sid });
+                using (var elevated = Process.Start(new ProcessStartInfo(Self, op + " " + sid) {
                     Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden
                 })) {
                     elevated.WaitForExit();
@@ -46,7 +57,8 @@ internal sealed class ClashWayTun : ServiceBase
                 return 5;
             var user = new SecurityIdentifier(args[1]);
             if (args[0] == "install") Install(user);
-            else if (args[0] == "remove") Remove();
+            else if (args[0] == "remove") Remove(user);
+            else if (args[0] == "upgrade") Upgrade(user);
             else return 87;
             return 0;
         }
@@ -93,6 +105,7 @@ internal sealed class ClashWayTun : ServiceBase
             moved = true;
             Sc("create " + NameId + " binPath= \"\\\"" + Installed + "\\\"\" start= demand DisplayName= \"Clash Way TUN\"");
             registered = true;
+            Stamp(user);
             // Deny network logons. Only the installing account gets local
             // query/enumerate-dependents/start/stop rights, never change-config or DACL access.
             Sc("sdset " + NameId + " D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCSWRPWP;;;" + user.Value + ")");
@@ -103,16 +116,75 @@ internal sealed class ClashWayTun : ServiceBase
         }
     }
 
-    static void Remove()
+    // Version and owner are published in the protected service key so the
+    // unelevated installer can skip UAC for unrelated or current installs.
+    const int Protocol = 2;
+    static string BuildHash()
+    {
+        using (var stream = File.OpenRead(Self))
+        using (var sha = SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(stream));
+    }
+
+    static bool Current()
+    {
+        return (Registry.GetValue(RegistryPath, "ClashWayBuild", null) as string) == BuildHash()
+            && Object.Equals(Registry.GetValue(RegistryPath, "ClashWayProtocol", null), Protocol);
+    }
+
+    static void Stamp(SecurityIdentifier user)
+    {
+        Registry.SetValue(RegistryPath, "ClashWayOwner", user.Value);
+        Registry.SetValue(RegistryPath, "ClashWayBuild", BuildHash());
+        Registry.SetValue(RegistryPath, "ClashWayProtocol", Protocol);
+    }
+
+    static void CheckInstallation(SecurityIdentifier user)
     {
         if (!String.Equals(Registry.GetValue(RegistryPath, "ImagePath", null) as string,
                            "\"" + Installed + "\"", StringComparison.OrdinalIgnoreCase) ||
-            (File.GetAttributes(Root) & FileAttributes.ReparsePoint) != 0)
-            throw new IOException("Refusing to remove an unknown installation");
+            (File.GetAttributes(Root) & FileAttributes.ReparsePoint) != 0 ||
+            File.ReadAllText(Path.Combine(Root, "owner")) != user.Value)
+            throw new IOException("Refusing to change an unknown installation or another account's service");
         using (var service = new ServiceController(NameId)) {
-            if (service.Status != ServiceControllerStatus.Stopped)
-                throw new InvalidOperationException("Disable TUN before removing the service");
+            service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(12));
         }
+    }
+
+    static void Upgrade(SecurityIdentifier user)
+    {
+        CheckInstallation(user);
+        if (Current()) return;
+        string stage = Root + "." + Guid.NewGuid().ToString("N");
+        string backup = stage + ".old";
+        var acl = new DirectorySecurity();
+        acl.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        Directory.CreateDirectory(stage, acl);
+        try {
+            File.Copy(Self, Path.Combine(stage, Binary));
+            File.Copy(Path.Combine(Path.GetDirectoryName(Self), "mihomo.exe"), Path.Combine(stage, "mihomo.exe"));
+            CheckCore(Path.Combine(stage, "mihomo.exe"));
+            File.WriteAllText(Path.Combine(stage, "owner"), user.Value);
+            // Keep the SCM registration and its original DACL. Do not run
+            // either image from a user-writable directory.
+            Directory.Move(Root, backup);
+            try {
+                Directory.Move(stage, Root);
+                Stamp(user);
+            } catch {
+                if (Directory.Exists(Root)) Directory.Move(Root, stage);
+                Directory.Move(backup, Root);
+                Registry.SetValue(RegistryPath, "ClashWayProtocol", 0);
+                throw;
+            }
+            Directory.Delete(backup, true);
+        } finally {
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+        }
+    }
+
+    static void Remove(SecurityIdentifier user)
+    {
+        CheckInstallation(user);
         Sc("delete " + NameId);
         for (int i = 0; ; i++) {
             try { Directory.Delete(Root, true); return; }
@@ -213,8 +285,11 @@ internal sealed class ClashWayTun : ServiceBase
 
     void StartBridge(string[] args)
     {
-        if (args.Length != 3 && !(args.Length == 4 && args[3] == "scoped"))
-            throw new ArgumentException("Expected a local core and its ports");
+        bool scoped = args.Length >= 4 && args[3] == "scoped";
+        if (args.Length != 3 && !(args.Length == 4 && scoped) &&
+            !(args.Length == 9 && (scoped || args[3] == "full")))
+            throw new ArgumentException("Invalid bridge arguments");
+        string settings = Options(args);
         ushort socks = UInt16.Parse(args[1]), dns = UInt16.Parse(args[2]);
         owner = Process.GetProcessById(Int32.Parse(args[0]));
         VerifyOwner(owner);
@@ -226,7 +301,7 @@ internal sealed class ClashWayTun : ServiceBase
         string exe = Path.Combine(Root, "mihomo.exe");
         CheckCore(exe);
         string config = Path.Combine(Root, "bridge.yaml");
-        File.WriteAllText(config, Config(socks, dns, args.Length == 4));
+        File.WriteAllText(config, Config(socks, dns, scoped, settings));
         GuardLifetime();
         FreeConsole();
         if (!AllocConsole() || !SetConsoleCtrlHandler(HandleSignal, true)) throw new Win32Exception();
@@ -253,7 +328,35 @@ internal sealed class ClashWayTun : ServiceBase
         bridge.WaitForExit(2000);
     }
 
-    static string Config(ushort socks, ushort dns, bool scoped)
+    static string Options(string[] args)
+    {
+        // Never interpolate arbitrary client text into the privileged YAML.
+        bool custom = args.Length == 9;
+        string stack = custom ? args[4] : "mixed";
+        int mtu = custom ? Int32.Parse(args[5]) : 1500;
+        if ((stack != "mixed" && stack != "system" && stack != "gvisor") || mtu < 1280 || mtu > 9000)
+            throw new ArgumentException("Invalid TUN stack or MTU");
+        bool strict = custom && Boolean.Parse(args[6]);
+        bool hijack = !custom || Boolean.Parse(args[7]);
+        var routes = new System.Collections.Generic.List<string>();
+        if (custom && args[8] != "-") {
+            foreach (string item in args[8].Split(',')) {
+                var parts = item.Split('/');
+                IPAddress ip;
+                int prefix;
+                if (routes.Count >= 32 || parts.Length != 2 || parts[0].Contains("%") ||
+                    !IPAddress.TryParse(parts[0], out ip) || !Int32.TryParse(parts[1], out prefix) ||
+                    prefix < 1 || prefix > ip.GetAddressBytes().Length * 8)
+                    throw new ArgumentException("Invalid route exclusion");
+                routes.Add("'" + ip.ToString() + "/" + prefix + "'");
+            }
+        }
+        return "  stack: " + stack + "\n  mtu: " + mtu + "\n  strict-route: " + (strict ? "true" : "false") +
+            "\n  dns-hijack: " + (hijack ? "['any:53']" : "[]") +
+            "\n  route-exclude-address: [" + String.Join(",", routes) + "]\n";
+    }
+
+    static string Config(ushort socks, ushort dns, bool scoped, string settings)
     {
         return @"mode: rule
 log-level: silent
@@ -262,13 +365,9 @@ ipv6: " + (scoped ? "false" : "true") + @"
 tun:
   enable: true
   device: ClashWay
-  stack: mixed
   auto-route: true
   auto-detect-interface: true
-  strict-route: false
-  mtu: 1500
-  dns-hijack: ['any:53']
-" + (scoped ? "  route-address: [203.0.113.254/32]\n  inet6-address: []\n" : "") + @"dns:
+" + settings + (scoped ? "  route-address: [203.0.113.254/32]\n  inet6-address: []\n" : "") + @"dns:
   enable: true
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16

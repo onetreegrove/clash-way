@@ -1,11 +1,11 @@
 //! Only the Service Control Manager can start the installed bridge. The UI
 //! never sends configuration files, paths or credentials to a service.
-use super::tun;
+use super::{preferences::Settings, tun, uplink};
 use serde_json::{json, Value};
 use std::{net::UdpSocket, ptr, time::Duration};
 use tokio::time::{sleep, timeout};
 use windows_sys::Win32::{
-    NetworkManagement::IpHelper::{GetBestInterface, GetIfEntry2, MIB_IF_ROW2},
+    System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD},
     System::{Services::*, Threading::CREATE_NO_WINDOW},
 };
 
@@ -59,13 +59,34 @@ impl Service {
 pub fn available() -> bool {
     Service::open().is_ok()
 }
+pub fn outdated() -> bool {
+    if !available() {
+        return false;
+    }
+    let mut protocol = 0_u32;
+    let mut size = 4_u32;
+    // SAFETY: key and value are terminated and the output is a single DWORD.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            wide(r"SYSTEM\CurrentControlSet\Services\ClashWayTun").as_ptr(),
+            wide("ClashWayProtocol").as_ptr(),
+            RRF_RT_REG_DWORD,
+            ptr::null_mut(),
+            (&raw mut protocol).cast(),
+            &mut size,
+        )
+    };
+    status != 0 || protocol != 2
+}
 pub fn running() -> bool {
     Service::open().and_then(|s| s.state()) == Ok(SERVICE_RUNNING)
 }
 
 #[derive(Clone)]
 pub struct Bridge {
-    interface: String,
+    pub(super) interface: uplink::Uplink,
+    settings: Settings,
     mixed: u16,
     dns: u16,
 }
@@ -79,36 +100,15 @@ fn mixed(config: &Value) -> Result<u16, String> {
 }
 
 impl Bridge {
-    pub fn new(config: &Value) -> Result<Self, String> {
-        // Capture the real uplink before the service takes the default route.
-        // User Mihomo must bind outbound sockets there to avoid routing loops.
-        let mut row = MIB_IF_ROW2::default();
-        // SAFETY: both calls receive writable fields of a zero-initialized row.
-        unsafe {
-            if GetBestInterface(
-                u32::from_ne_bytes([203, 0, 113, 254]),
-                &mut row.InterfaceIndex,
-            ) != 0
-                || GetIfEntry2(&mut row) != 0
-            {
-                return Err("Cannot identify the Windows uplink.".into());
-            }
-        }
-        let end = row
-            .Alias
-            .iter()
-            .position(|v| *v == 0)
-            .unwrap_or(row.Alias.len());
-        let interface = String::from_utf16_lossy(&row.Alias[..end]);
-        if interface.is_empty() || interface == "ClashWay" {
-            return Err("Cannot use the TUN adapter as the uplink.".into());
-        }
+    pub fn new(config: &Value, settings: Settings) -> Result<Self, String> {
+        let interface = uplink::current().ok_or("Cannot identify the Windows uplink.")?;
         let dns = UdpSocket::bind("127.0.0.1:0")
             .and_then(|s| s.local_addr())
             .map_err(|error| error.to_string())?
             .port();
         Ok(Self {
             interface,
+            settings,
             mixed: mixed(config)?,
             dns,
         })
@@ -127,9 +127,9 @@ impl Bridge {
         {
             return Err("The TUN service requires loopback access to the mixed port.".into());
         }
-        config[BRIDGE] = json!({"dnsPort":self.dns,"originalListen":config["dns"]["listen"],"originalInterface":config["interface-name"]});
+        config[BRIDGE] = json!({"settings":self.settings,"dnsPort":self.dns,"originalListen":config["dns"]["listen"],"originalInterface":config["interface-name"]});
         config["dns"]["listen"] = json!(format!("127.0.0.1:{}", self.dns));
-        config["interface-name"] = json!(self.interface);
+        config["interface-name"] = json!(self.interface.name);
         Ok(())
     }
 }
@@ -156,16 +156,24 @@ pub fn restore(config: &mut Value) {
     }
 }
 
-fn request_start(pid: u32, port: u16, dns: u16) -> Result<(), String> {
+fn request_start(pid: u32, port: u16, dns: u16, settings: Settings) -> Result<(), String> {
     let service = Service::open()?;
-    let mut args = vec![
+    let exclusions = settings.route_exclude_address.join(",");
+    let args = [
         wide(&pid.to_string()),
         wide(&port.to_string()),
         wide(&dns.to_string()),
+        wide(if cfg!(test) { "scoped" } else { "full" }),
+        wide(&settings.stack),
+        wide(&settings.mtu.to_string()),
+        wide(&settings.strict_route.to_string()),
+        wide(&settings.dns_hijack.to_string()),
+        wide(if exclusions.is_empty() {
+            "-"
+        } else {
+            &exclusions
+        }),
     ];
-    if cfg!(test) {
-        args.push(wide("scoped"));
-    }
     let pointers: Vec<_> = args.iter().map(|s| s.as_ptr()).collect();
     // SAFETY: all strings and pointers live until this synchronous call returns.
     if unsafe { StartServiceW(service.0, pointers.len() as u32, pointers.as_ptr()) } == 0 {
@@ -183,7 +191,10 @@ pub async fn start(config: &Value, pid: u32) -> Result<(), String> {
         .as_u64()
         .and_then(|p| u16::try_from(p).ok())
         .ok_or("Missing bridge DNS port")?;
-    tokio::task::spawn_blocking(move || request_start(pid, port, dns))
+    let settings: Settings =
+        serde_json::from_value(config[BRIDGE]["settings"].clone()).map_err(|e| e.to_string())?;
+    settings.validate()?;
+    tokio::task::spawn_blocking(move || request_start(pid, port, dns, settings))
         .await
         .map_err(|e| e.to_string())??;
     let ready = timeout(Duration::from_secs(45), async {
@@ -237,7 +248,13 @@ pub async fn manage(install: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .with_file_name("ClashWayTun.exe");
     let status = tokio::process::Command::new(path)
-        .arg(if install { "install" } else { "remove" })
+        .arg(if !install {
+            "remove"
+        } else if available() {
+            "sync"
+        } else {
+            "install"
+        })
         .creation_flags(CREATE_NO_WINDOW)
         .status()
         .await
@@ -245,7 +262,7 @@ pub async fn manage(install: bool) -> Result<(), String> {
     if status.code() == Some(1223) {
         return Err("Windows authorization cancelled.".into());
     }
-    if !status.success() || available() != install {
+    if !status.success() || available() != install || (install && outdated()) {
         return Err(format!("Windows TUN service setup failed ({status}). Check the service installation and account permissions."));
     }
     Ok(())

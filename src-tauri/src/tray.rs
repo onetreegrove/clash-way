@@ -25,7 +25,6 @@ use crate::{config::ConfigState, core::CoreState, profiles::ProfileState, tun::c
 const TRAY_ID: &str = "main-tray";
 const SHOW_WINDOW_ID: &str = "tray.show-window";
 const PROXY_ID: &str = "tray.proxy";
-#[cfg(target_os = "macos")]
 const TUN_ID: &str = "tray.tun";
 const QUIT_ID: &str = "tray.quit";
 
@@ -34,15 +33,21 @@ const QUIT_ID: &str = "tray.quit";
 /// table, so it remains alive for the lifetime of the application.
 pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
     let show_window = MenuItem::with_id(app, SHOW_WINDOW_ID, "Show Window", true, None::<&str>)?;
-    #[cfg(target_os = "macos")]
     let tun_item = CheckMenuItem::with_id(app, TUN_ID, "TUN", true, false, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT_ID, "Quit Clash Way", true, None::<&str>)?;
     let proxy_item =
         CheckMenuItem::with_id(app, PROXY_ID, "System Proxy", true, false, None::<&str>)?;
-    #[cfg(target_os = "macos")]
     let menu = Menu::with_items(app, &[&show_window, &proxy_item, &tun_item, &quit])?;
     #[cfg(windows)]
-    let menu = Menu::with_items(app, &[&show_window, &proxy_item, &quit])?;
+    {
+        let item = tun_item.clone();
+        app.listen("tun://state-changed", move |event| {
+            if let Ok(state) = serde_json::from_str::<serde_json::Value>(event.payload()) {
+                let _ = item.set_checked(state["effectiveEnabled"] == true);
+                let _ = item.set_enabled(state["transitionPhase"] == "idle");
+            }
+        });
+    }
     let proxy_events = proxy_item.clone();
     app.listen("system-proxy://state-changed", move |event| {
         if let Ok(payload) = serde_json::from_str::<serde_json::Value>(event.payload()) {
@@ -98,6 +103,18 @@ pub fn setup(app: &mut tauri::App) -> tauri::Result<()> {
             return;
         }
 
+        #[cfg(windows)]
+        if event.id() == TUN_ID {
+            let item = tun_item.clone();
+            let app = app.clone();
+            let _ = item.set_enabled(false);
+            tauri::async_runtime::spawn(async move {
+                let checked = crate::windows::tun::toggle_from_tray(&app).await;
+                let _ = item.set_checked(checked);
+                let _ = item.set_enabled(true);
+            });
+            return;
+        }
         if event.id() == PROXY_ID {
             let item = proxy_item.clone();
             let app = app.clone();

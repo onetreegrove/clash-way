@@ -201,6 +201,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             tun::commands::recover_tun_on_webview_ready,
             #[cfg(windows)]
+            windows::tun::apply_windows_tun_settings,
+            #[cfg(windows)]
             windows::tun::manage_windows_tun_service,
             #[cfg(windows)]
             windows::tun::get_tun_state,
@@ -269,6 +271,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             power::start_power_notifications(app.handle().clone());
             tray::setup(app)?;
+            #[cfg(windows)]
+            windows::tun::watch(app.handle().clone());
 
             Ok(())
         })

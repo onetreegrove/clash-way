@@ -29,6 +29,8 @@ pub struct ProfileState {
     root: PathBuf,
     mutation_lock: Mutex<()>,
     #[cfg(windows)]
+    pub(crate) windows_recovered: std::sync::atomic::AtomicBool,
+    #[cfg(windows)]
     pub(crate) windows_tun: std::sync::Mutex<Option<crate::windows::tun::Session>>,
     #[cfg(test)]
     lifecycle_pause: Mutex<Option<TestPause>>,
@@ -39,10 +41,17 @@ pub struct ProfileState {
 }
 
 impl ProfileState {
+    #[cfg(windows)]
+    pub(crate) fn windows_tun_path(&self) -> PathBuf {
+        self.root.join("windows-tun.json")
+    }
+
     pub fn new(root: PathBuf) -> Self {
         Self {
             root,
             mutation_lock: Mutex::new(()),
+            #[cfg(windows)]
+            windows_recovered: std::sync::atomic::AtomicBool::new(false),
             #[cfg(windows)]
             windows_tun: std::sync::Mutex::new(None),
             #[cfg(test)]

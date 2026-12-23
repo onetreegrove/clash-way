@@ -1,9 +1,15 @@
-import { Button, Switch } from '@heroui/react'
+import { Button, Input, Switch, Textarea } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
 import SettingCard from '@renderer/components/base/base-setting-card'
 import SettingItem from '@renderer/components/base/base-setting-item'
 import { useTunState } from '@renderer/hooks/use-tun-state'
-import { manageWindowsTunService, setTunEnabled } from '@renderer/platform/tun'
+import {
+  applyWindowsTunSettings,
+  manageWindowsTunService,
+  setTunEnabled,
+  type WindowsTunSettings,
+  type TunStack
+} from '@renderer/platform/tun'
 import { showErrorSync } from '@renderer/utils/error-display'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -15,10 +21,28 @@ export default function WindowsTun(): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const authorized = state?.authorizationState === 'authorized'
   const pending = busy || (state && state.transitionPhase !== 'idle')
+  const [draft, setDraft] = useState<WindowsTunSettings>()
+  const settings = draft ?? state?.windowsSettings
+  const disabled = !!pending || managing
+  const save = async (): Promise<void> => {
+    if (!draft) return
+    setBusy(true)
+    try {
+      await applyWindowsTunSettings({
+        ...draft,
+        routeExcludeAddress: draft.routeExcludeAddress.map((line) => line.trim()).filter(Boolean)
+      })
+      setDraft(undefined)
+    } catch (error) {
+      showErrorSync(error, t('common.error.updateCoreConfigFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
   const manage = async (): Promise<void> => {
     setManaging(true)
     try {
-      await manageWindowsTunService(!state?.serviceInstalled)
+      await manageWindowsTunService(!state?.serviceInstalled || !!state?.serviceOutdated)
     } catch (error) {
       showErrorSync(error, t('tun.windows.service'))
     } finally {
@@ -56,11 +80,20 @@ export default function WindowsTun(): React.JSX.Element {
             isDisabled={!state || !!pending || state?.desiredEnabled || managing}
             onPress={manage}
           >
-            {state?.serviceInstalled ? t('tun.windows.remove') : t('tun.windows.install')}
+            {state?.serviceOutdated
+              ? t('tun.windows.upgrade')
+              : state?.serviceInstalled
+                ? t('tun.windows.remove')
+                : t('tun.windows.install')}
           </Button>
         </SettingItem>
         <div className="space-y-2 text-sm text-default-600">
-          {state?.serviceInstalled && <p>{t('tun.windows.ready')}</p>}
+          {state?.serviceInstalled && !state.serviceOutdated && <p>{t('tun.windows.ready')}</p>}
+          {state?.lastError && (
+            <p role="alert" className="text-danger">
+              {state.lastError.message}
+            </p>
+          )}
           {state?.desiredEnabled && !state.effectiveEnabled && !pending && (
             <p className="text-warning">{t('tun.windows.lost')}</p>
           )}
@@ -70,6 +103,87 @@ export default function WindowsTun(): React.JSX.Element {
           <p>{t('tun.windows.session')}</p>
         </div>
       </SettingCard>
+      {settings && (
+        <SettingCard title={t('tun.windows.advanced')}>
+          <SettingItem title={t('tun.stack.title')} divider>
+            <select
+              aria-label={t('tun.stack.title')}
+              className="bg-default-100 rounded-lg px-3"
+              disabled={disabled}
+              value={settings.stack}
+              onChange={(e) => setDraft({ ...settings, stack: e.target.value as TunStack })}
+            >
+              <option value="mixed">Mixed</option>
+              <option value="system">System</option>
+              <option value="gvisor">gVisor</option>
+            </select>
+          </SettingItem>
+          <SettingItem title="MTU (1280–9000)" divider>
+            <Input
+              size="sm"
+              className="w-28"
+              aria-label="MTU"
+              type="number"
+              min={1280}
+              max={9000}
+              isDisabled={disabled}
+              value={settings.mtu ? String(settings.mtu) : ''}
+              onValueChange={(value) => setDraft({ ...settings, mtu: Number(value) })}
+            />
+          </SettingItem>
+          <SettingItem title={t('tun.strictRoute')} divider>
+            <Switch
+              aria-label={t('tun.strictRoute')}
+              isDisabled={disabled}
+              isSelected={settings.strictRoute}
+              onValueChange={(strictRoute) => setDraft({ ...settings, strictRoute })}
+            />
+          </SettingItem>
+          <SettingItem title={t('tun.dnsHijack')} divider>
+            <Switch
+              aria-label={t('tun.dnsHijack')}
+              isDisabled={disabled}
+              isSelected={settings.dnsHijack}
+              onValueChange={(dnsHijack) => setDraft({ ...settings, dnsHijack })}
+            />
+          </SettingItem>
+          <Textarea
+            label={t('tun.windows.exclude')}
+            placeholder="192.168.0.0/16"
+            minRows={2}
+            maxRows={5}
+            isDisabled={disabled}
+            value={settings.routeExcludeAddress.join('\n')}
+            onValueChange={(value) =>
+              setDraft({ ...settings, routeExcludeAddress: value.split('\n') })
+            }
+          />
+          <div className="flex gap-2 justify-end mt-3">
+            <Button
+              size="sm"
+              variant="light"
+              isDisabled={!draft || disabled}
+              onPress={() => setDraft(undefined)}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              size="sm"
+              color="primary"
+              isDisabled={
+                !draft ||
+                disabled ||
+                !Number.isInteger(settings.mtu) ||
+                settings.mtu < 1280 ||
+                settings.mtu > 9000
+              }
+              onPress={save}
+            >
+              {t('common.save')}
+            </Button>
+          </div>
+        </SettingCard>
+      )}
     </BasePage>
   )
 }

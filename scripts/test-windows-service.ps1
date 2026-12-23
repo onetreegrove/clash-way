@@ -59,7 +59,7 @@ rules:
     }
     $service=[System.ServiceProcess.ServiceController]::new('ClashWayTun')
     $arguments=@([string]$core.Id,'31965','31966')
-    if (!$Full) { $arguments+='scoped' }
+    if (!$Full) { $arguments+=@('scoped','system','1400','false','true','192.0.2.0/24') }
     $service.Start([string[]]$arguments)
     $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(12))
     Record-Result 'Service started'
@@ -73,6 +73,11 @@ rules:
     $route=Find-NetRoute -RemoteIPAddress '203.0.113.254' | Where-Object {$_.DestinationPrefix}
     if (!$adapter -or $route.InterfaceIndex -ne $adapter.InterfaceIndex) {throw 'Route not acquired'}
     Record-Result "TUN route $($route.DestinationPrefix)"
+    if (!$Full) {
+        $mtu=(Get-NetIPInterface -InterfaceAlias ClashWay -AddressFamily IPv4).NlMtu
+        if ($mtu -ne 1400) {throw "Unexpected TUN MTU $mtu"}
+        Record-Result "Configured MTU $mtu"
+    }
     $test=Resolve-DnsName 'cw-svc-check.example.org' -Type A -Server 203.0.113.254 -QuickTimeout -DnsOnly -NoHostsFile
     if (!($test | Where-Object {$_.IPAddress -like '198.18.*'})) {throw 'DNS was not intercepted'}
     Record-Result 'DNS intercepted'

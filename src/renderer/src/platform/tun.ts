@@ -37,7 +37,17 @@ export class TunCommandError extends Error {
   }
 }
 
+export interface WindowsTunSettings {
+  stack: TunStack
+  mtu: number
+  dnsHijack: boolean
+  strictRoute: boolean
+  routeExcludeAddress: string[]
+}
+
 export interface TunState {
+  windowsSettings?: WindowsTunSettings
+  serviceOutdated?: boolean
   serviceInstalled?: boolean
   desiredEnabled: boolean
   effectiveEnabled: boolean
@@ -111,6 +121,10 @@ async function invokeTun(command: string, args?: Record<string, unknown>): Promi
 
 export function getTunState(): Promise<TunState> {
   return invokeTun('get_tun_state')
+}
+
+export function applyWindowsTunSettings(settings: WindowsTunSettings): Promise<TunState> {
+  return invokeTun('apply_windows_tun_settings', { settings })
 }
 
 export function manageWindowsTunService(install: boolean): Promise<TunState> {
