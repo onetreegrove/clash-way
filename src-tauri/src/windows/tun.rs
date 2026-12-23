@@ -39,7 +39,7 @@ fn adapter() -> Option<MIB_IF_ROW2> {
     Some(row)
 }
 
-pub(super) fn adapter_exists() -> bool {
+pub(crate) fn adapter_exists() -> bool {
     adapter().is_some()
 }
 
