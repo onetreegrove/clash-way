@@ -38,6 +38,7 @@ export class TunCommandError extends Error {
 }
 
 export interface TunState {
+  serviceInstalled?: boolean
   desiredEnabled: boolean
   effectiveEnabled: boolean
   authorizationState: TunAuthorizationState
@@ -110,6 +111,10 @@ async function invokeTun(command: string, args?: Record<string, unknown>): Promi
 
 export function getTunState(): Promise<TunState> {
   return invokeTun('get_tun_state')
+}
+
+export function manageWindowsTunService(install: boolean): Promise<TunState> {
+  return invokeTun('manage_windows_tun_service', { install })
 }
 
 export function authorizeTunSession(): Promise<TunState> {

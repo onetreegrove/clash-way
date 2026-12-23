@@ -1,4 +1,5 @@
 //! Windows always owns the direct Mihomo child, including elevated sessions.
+pub(crate) mod service;
 pub(crate) mod tun;
 use crate::{
     config::ConfigState, core::CoreState, migration::LegacyMigrationState, profiles::ProfileState,

@@ -1,12 +1,13 @@
-//! Windows TUN is an explicit, in-memory opt-in for one elevated app session.
-//! The direct child remains in our kill-on-close Job even when TUN is active.
+//! Windows TUN is an explicit opt-in for one session. Prefer the on-demand
+//! service, retaining direct TUN for elevated installs without that service.
+use super::service;
 use crate::{
     config::ConfigState,
     core::{ActiveController, CoreState, DelayedRestartBeginError},
     profiles::ProfileState,
 };
 use serde_json::{json, Value};
-use std::{sync::atomic::Ordering, time::Duration};
+use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 use tokio::time::{sleep, timeout};
 use windows_sys::Win32::{
@@ -38,7 +39,11 @@ fn adapter() -> Option<MIB_IF_ROW2> {
     Some(row)
 }
 
-fn routed() -> bool {
+pub(super) fn adapter_exists() -> bool {
+    adapter().is_some()
+}
+
+pub(super) fn routed() -> bool {
     let Some(row) = adapter() else { return false };
     let mut index = 0;
     // Route lookup only. No packets are sent to this documentation address.
@@ -49,7 +54,34 @@ fn routed() -> bool {
         && index == row.InterfaceIndex
 }
 
-pub(crate) fn apply(runtime: &mut Value, enabled: bool) -> Result<(), String> {
+pub(crate) enum Session {
+    Elevated,
+    Service(service::Bridge),
+}
+
+fn desired(profiles: &ProfileState) -> bool {
+    profiles
+        .windows_tun
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+}
+
+fn replace(profiles: &ProfileState, next: Option<Session>) -> bool {
+    std::mem::replace(
+        &mut *profiles
+            .windows_tun
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
+        next,
+    )
+    .is_some()
+}
+
+pub(crate) fn apply(runtime: &mut Value, session: Option<&Session>) -> Result<(), String> {
+    if let Some(fields) = runtime.as_object_mut() {
+        fields.remove(service::BRIDGE);
+    }
     if let Some(listeners) = runtime.get_mut("listeners").and_then(Value::as_array_mut) {
         listeners.retain(|entry| {
             !entry["type"]
@@ -58,11 +90,14 @@ pub(crate) fn apply(runtime: &mut Value, enabled: bool) -> Result<(), String> {
         });
     }
     runtime["tun"] = json!({"enable":false});
-    if !enabled {
+    let Some(session) = session else {
         return Ok(());
-    }
+    };
     if runtime["dns"]["enable"] != true {
         return Err("Enable Mihomo DNS before using Windows TUN.".into());
+    }
+    if let Session::Service(bridge) = session {
+        return bridge.apply(runtime);
     }
     runtime["tun"] = json!({
         "enable":true, "device":DEVICE, "stack":"mixed", "mtu":1500,
@@ -126,15 +161,17 @@ pub(crate) async fn close_adapter(controller: &ActiveController) {
 }
 
 fn snapshot(desired: bool, running: bool) -> Value {
+    let installed = service::available();
     json!({
+        "serviceInstalled":installed,
         "desiredEnabled":desired, "effectiveEnabled":desired && running && routed(),
-        "authorizationState":if elevated() {"authorized"} else {"notAuthorized"},
+        "authorizationState":if installed || elevated() {"authorized"} else {"notAuthorized"},
         "transitionPhase":"idle", "lastError":null
     })
 }
 
 pub(crate) fn clear(app: &AppHandle, profiles: &ProfileState) {
-    if profiles.windows_tun.swap(false, Ordering::AcqRel) {
+    if replace(profiles, None) {
         let _ = app.emit("tun://state-changed", snapshot(false, false));
     }
 }
@@ -145,10 +182,7 @@ pub async fn get_tun_state(
     core: State<'_, CoreState>,
 ) -> Result<Value, String> {
     let _guard = profiles.lock_mutations().await;
-    Ok(snapshot(
-        profiles.windows_tun.load(Ordering::Acquire),
-        core.is_running().await?,
-    ))
+    Ok(snapshot(desired(&profiles), core.is_running().await?))
 }
 
 async fn change(
@@ -158,15 +192,15 @@ async fn change(
     enable: bool,
 ) -> Result<(), String> {
     profiles.recover_pending_transaction(config)?;
-    let current = profiles.windows_tun.load(Ordering::Acquire);
-    if enable && !elevated() {
-        return Err("Quit Clash Way from the tray and run it as administrator.".into());
+    let current = desired(profiles);
+    if enable && !service::available() && !elevated() {
+        return Err("Install the Windows TUN service in the TUN settings first.".into());
     }
     if !core.is_running().await? {
         if enable {
             return Err("Start Mihomo before enabling Windows TUN.".into());
         }
-        profiles.windows_tun.store(false, Ordering::Release);
+        replace(profiles, None);
         return Ok(());
     }
     if current == enable {
@@ -179,7 +213,15 @@ async fn change(
     }
     let previous = core.runtime_config()?;
     let mut next = previous.clone();
-    apply(&mut next, enable)?;
+    let session = if !enable {
+        service::restore(&mut next);
+        None
+    } else if service::available() {
+        Some(Session::Service(service::Bridge::new(&previous)?))
+    } else {
+        Some(Session::Elevated)
+    };
+    apply(&mut next, session.as_ref())?;
     let transaction = core
         .begin_delayed_restart_transaction(next, previous)
         .await
@@ -189,9 +231,29 @@ async fn change(
                 "Windows TUN recovery failed. Check Mihomo and the network adapter. {message}"
             ),
         })?;
-    profiles.windows_tun.store(enable, Ordering::Release);
+    replace(profiles, session);
     core.commit_delayed_restart_transaction(transaction);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn manage_windows_tun_service(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    profiles: State<'_, ProfileState>,
+    install: bool,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Windows TUN requires the main window".into());
+    }
+    let _guard = profiles.lock_mutations().await;
+    if desired(&profiles) || service::running() {
+        return Err("Disable TUN before changing the Windows service.".into());
+    }
+    service::manage(install).await?;
+    let state = snapshot(false, false);
+    let _ = app.emit("tun://state-changed", &state);
+    Ok(state)
 }
 
 #[tauri::command]
@@ -207,17 +269,11 @@ pub async fn set_tun_enabled(
         return Err("Windows TUN requires the main window".into());
     }
     let _guard = profiles.lock_mutations().await;
-    let mut pending = snapshot(
-        profiles.windows_tun.load(Ordering::Acquire),
-        core.is_running().await?,
-    );
+    let mut pending = snapshot(desired(&profiles), core.is_running().await?);
     pending["transitionPhase"] = json!(if enable { "enabling" } else { "disabling" });
     let _ = app.emit("tun://state-changed", pending);
     let result = change(&profiles, &config, &core, enable).await;
-    let state = snapshot(
-        profiles.windows_tun.load(Ordering::Acquire),
-        core.is_running().await.unwrap_or(false),
-    );
+    let state = snapshot(desired(&profiles), core.is_running().await.unwrap_or(false));
     let _ = app.emit("tun://state-changed", &state);
     result.map(|_| state)
 }
@@ -229,14 +285,15 @@ mod tests {
 
     #[test]
     fn only_session_can_request_the_managed_adapter() {
-        let mut runtime = json!({"tun":{"enable":true,"device":"foreign"},
+        let mut runtime = json!({"x-clash-way-bridge":{"dnsPort":53},"tun":{"enable":true,"device":"foreign"},
             "listeners":[{"type":"tun"},{"type":"http"}]});
-        apply(&mut runtime, false).unwrap();
+        apply(&mut runtime, None).unwrap();
         assert_eq!(runtime["tun"], json!({"enable":false}));
+        assert!(runtime.get(service::BRIDGE).is_none());
         assert_eq!(runtime["listeners"], json!([{"type":"http"}]));
-        assert!(apply(&mut runtime, true).is_err());
+        assert!(apply(&mut runtime, Some(&Session::Elevated)).is_err());
         runtime["dns"] = json!({"enable":true});
-        apply(&mut runtime, true).unwrap();
+        apply(&mut runtime, Some(&Session::Elevated)).unwrap();
         assert_eq!(runtime["tun"]["device"], DEVICE);
         assert_eq!(runtime["tun"]["route-address"], json!(["203.0.113.254/32"]));
     }
@@ -254,8 +311,12 @@ mod tests {
         );
         let profiles = ProfileState::new(root.clone());
         let config = ConfigState::new(root.clone());
+        let use_service = std::env::var_os("CW_TEST_SERVICE").is_some();
+        assert_eq!(service::available(), use_service);
         config
-            .patch_controlled_mihomo_config(json!({"mixed-port":0,"port":0,"socks-port":0}))
+            .patch_controlled_mihomo_config(
+                json!({"mixed-port":if use_service {31965}else{0},"port":0,"socks-port":0}),
+            )
             .unwrap();
         profiles
             .start_core_with_selected_profile(&config, &core)
@@ -263,10 +324,20 @@ mod tests {
             .unwrap();
         change(&profiles, &config, &core, true).await.unwrap();
         assert!(routed());
-        assert_eq!(
-            profiles.selected_runtime_config(&config).unwrap()["tun"]["enable"],
-            true
-        );
+        let active = profiles.selected_runtime_config(&config).unwrap();
+        assert_eq!(active["tun"]["enable"], !use_service);
+        assert_eq!(active.get(service::BRIDGE).is_some(), use_service);
+        assert_eq!(service::running(), use_service);
+        if use_service {
+            assert!(active["dns"]["listen"]
+                .as_str()
+                .unwrap()
+                .starts_with("127.0.0.1:"));
+            assert_eq!(
+                active["interface-name"],
+                core.runtime_config().unwrap()["interface-name"]
+            );
+        }
         let controller = core.active_controller().await.unwrap();
         let response = reqwest::Client::builder()
             .no_proxy()
@@ -284,6 +355,12 @@ mod tests {
             .contains(controller.secret.as_deref().unwrap()));
         change(&profiles, &config, &core, false).await.unwrap();
         assert!(!routed());
+        assert!(!service::running());
+        assert!(core
+            .runtime_config()
+            .unwrap()
+            .get(service::BRIDGE)
+            .is_none());
         assert_eq!(core.runtime_config().unwrap()["tun"]["enable"], false);
         assert!(core.is_running().await.unwrap());
         change(&profiles, &config, &core, true).await.unwrap();

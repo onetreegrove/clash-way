@@ -10,7 +10,9 @@ if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
 $core = Join-Path $dest 'mihomo.exe'
 $expected = (Get-FileHash "$PSScriptRoot/../src-tauri/bin/mihomo-x86_64-pc-windows-msvc.exe").Hash
 if ((Get-FileHash -LiteralPath $core).Hash -ne $expected) { throw 'Installed sidecar mismatch' }
-$gui = @(Get-ChildItem -LiteralPath $dest -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(mihomo|uninstall)\.exe$' })
+$helper = Join-Path $dest 'ClashWayTun.exe'
+if ((Get-FileHash $helper).Hash -ne (Get-FileHash "$PSScriptRoot/../src-tauri/bin/ClashWayTun.exe").Hash) { throw 'Installed TUN helper mismatch' }
+$gui = @(Get-ChildItem -LiteralPath $dest -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(mihomo|uninstall|ClashWayTun)\.exe$' })
 if ($gui.Count -ne 1) { throw 'Expected one desktop executable' }
 $data = Join-Path $env:APPDATA 'com.clash-way.app'
 $runtime = Join-Path $data 'data/runtime/config.yaml'

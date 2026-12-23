@@ -647,7 +647,7 @@ impl CoreState {
                     )
                     .await;
             }
-            elevated
+            elevated || config.get(crate::windows::service::BRIDGE).is_some()
         };
         #[cfg(not(windows))]
         let secure_controller = privileged;
@@ -763,6 +763,18 @@ impl CoreState {
                         .filter(|p| *p != 0)
                     {
                         if let Err(error) = self.check_mixed_port(port).await {
+                            self.discard_staged_runtime_config(&staged);
+                            return self.fail_attempt(generation, error).await;
+                        }
+                    }
+                    #[cfg(windows)]
+                    if config.get(crate::windows::service::BRIDGE).is_some() {
+                        let pid = self.inner.lock().await.child.as_ref().and_then(Child::id);
+                        let result = match pid {
+                            Some(pid) => crate::windows::service::start(&config, pid).await,
+                            None => Err("User Mihomo exited before service startup".into()),
+                        };
+                        if let Err(error) = result {
                             self.discard_staged_runtime_config(&staged);
                             return self.fail_attempt(generation, error).await;
                         }
@@ -1057,15 +1069,14 @@ impl CoreState {
 
     async fn stop_with_restart_reset(&self, reset_restart_count: bool) -> Result<(), String> {
         #[cfg(windows)]
-        if self
-            .runtime_config()
-            .is_ok_and(|config| tun_enabled(&config))
-        {
-            // Shutdown has already marked the app closing, so active_controller()
-            // intentionally refuses new requests. Use only our current child.
+        if let Ok(config) = self.runtime_config() {
             let controller = self.inner.lock().await.active_controller.clone();
             if let Some(controller) = controller {
-                crate::windows::tun::close_adapter(&controller).await;
+                if config.get(crate::windows::service::BRIDGE).is_some() {
+                    crate::windows::service::stop().await;
+                } else if tun_enabled(&config) {
+                    crate::windows::tun::close_adapter(&controller).await;
+                }
             }
         }
         let (owned, stopping) = {
@@ -1574,12 +1585,33 @@ impl CoreState {
     }
 
     async fn monitor_unexpected_exit(&self, generation: u64) {
+        #[cfg(windows)]
+        let watch_service = self
+            .runtime_config()
+            .is_ok_and(|v| v.get(crate::windows::service::BRIDGE).is_some());
+        #[cfg(windows)]
+        let mut last_check = std::time::Instant::now();
         loop {
             sleep(Duration::from_millis(25)).await;
+            #[cfg(windows)]
+            let service_lost = if watch_service && last_check.elapsed() >= Duration::from_secs(2) {
+                last_check = std::time::Instant::now();
+                !crate::windows::service::running() || !crate::windows::tun::adapter_exists()
+            } else {
+                false
+            };
             let transition = {
                 let mut inner = self.inner.lock().await;
                 if inner.generation != generation || inner.status != CoreStatus::Running {
                     return;
+                }
+                // Use normal crash recovery to drop the stale uplink binding and
+                // emit the cleared TUN state if the service disappears first.
+                #[cfg(windows)]
+                if service_lost {
+                    if let Some(child) = inner.child.as_mut() {
+                        let _ = child.start_kill();
+                    }
                 }
                 match refresh_unexpected_exit(&mut inner) {
                     Ok(true) => Some(self.snapshot_locked(&inner)),

@@ -29,7 +29,7 @@ pub struct ProfileState {
     root: PathBuf,
     mutation_lock: Mutex<()>,
     #[cfg(windows)]
-    pub(crate) windows_tun: std::sync::atomic::AtomicBool,
+    pub(crate) windows_tun: std::sync::Mutex<Option<crate::windows::tun::Session>>,
     #[cfg(test)]
     lifecycle_pause: Mutex<Option<TestPause>>,
     #[cfg(test)]
@@ -44,7 +44,7 @@ impl ProfileState {
             root,
             mutation_lock: Mutex::new(()),
             #[cfg(windows)]
-            windows_tun: std::sync::atomic::AtomicBool::new(false),
+            windows_tun: std::sync::Mutex::new(None),
             #[cfg(test)]
             lifecycle_pause: Mutex::new(None),
             #[cfg(test)]
@@ -415,7 +415,10 @@ impl ProfileState {
         {
             crate::windows::tun::apply(
                 &mut runtime,
-                self.windows_tun.load(std::sync::atomic::Ordering::Acquire),
+                self.windows_tun
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref(),
             )?;
         }
         Ok(runtime)

@@ -1,0 +1,269 @@
+// Build with the inbox .NET Framework compiler. The SCM is the only IPC
+// endpoint. The service accepts a process ID and two loopback ports, never
+// paths, user profiles, controller requests, scripts or command lines.
+using System;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.ServiceProcess;
+using System.Threading;
+using Microsoft.Win32;
+
+internal sealed class ClashWayTun : ServiceBase
+{
+    const string NameId = "ClashWayTun";
+    const string Binary = "ClashWayTun.exe";
+    const string CoreHash = "2E50C1C4600730AF9B6C6B580E9C549B3A112B110A53A8C23BE0436B6EAC04F7";
+    static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Clash Way TUN");
+    static readonly string Installed = Path.Combine(Root, Binary);
+    static readonly string Self = typeof(ClashWayTun).Assembly.Location;
+    static readonly string RegistryPath = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\" + NameId;
+
+    static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Length == 0) {
+                ServiceBase.Run(new ClashWayTun());
+                return 0;
+            }
+            if (args.Length == 1 && (args[0] == "install" || args[0] == "remove")) {
+                // Capture the original account before an over-the-shoulder UAC prompt.
+                string sid = WindowsIdentity.GetCurrent().User.Value;
+                using (var elevated = Process.Start(new ProcessStartInfo(Self, args[0] + " " + sid) {
+                    Verb = "runas", UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden
+                })) {
+                    elevated.WaitForExit();
+                    return elevated.ExitCode;
+                }
+            }
+            if (args.Length != 2 || !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+                return 5;
+            var user = new SecurityIdentifier(args[1]);
+            if (args[0] == "install") Install(user);
+            else if (args[0] == "remove") Remove();
+            else return 87;
+            return 0;
+        }
+        catch (Win32Exception e) { Console.Error.WriteLine(e.Message); return e.NativeErrorCode; }
+        catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }
+    }
+
+    static void Sc(string arguments)
+    {
+        using (var cmd = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), arguments) {
+            UseShellExecute = false, CreateNoWindow = true
+        })) {
+            cmd.WaitForExit();
+            if (cmd.ExitCode != 0) throw new Win32Exception(cmd.ExitCode);
+        }
+    }
+
+    static void CheckCore(string path)
+    {
+        using (var stream = File.OpenRead(path))
+        using (var sha = SHA256.Create()) {
+            if (BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "") != CoreHash)
+                throw new InvalidDataException("Unexpected Mihomo binary");
+        }
+    }
+
+    static void Install(SecurityIdentifier user)
+    {
+        if (Registry.GetValue(RegistryPath, "ImagePath", null) != null || Directory.Exists(Root))
+            throw new IOException("Service directory or registration already exists");
+        // Stage in Program Files, never in a user-writable directory. An
+        // existing directory is not reused, including during upgrades.
+        string stage = Root + "." + Guid.NewGuid().ToString("N");
+        var acl = new DirectorySecurity();
+        acl.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        Directory.CreateDirectory(stage, acl);
+        bool moved = false, registered = false;
+        try {
+            File.Copy(Self, Path.Combine(stage, Binary));
+            File.Copy(Path.Combine(Path.GetDirectoryName(Self), "mihomo.exe"), Path.Combine(stage, "mihomo.exe"));
+            CheckCore(Path.Combine(stage, "mihomo.exe"));
+            File.WriteAllText(Path.Combine(stage, "owner"), user.Value);
+            Directory.Move(stage, Root);
+            moved = true;
+            Sc("create " + NameId + " binPath= \"\\\"" + Installed + "\\\"\" start= demand DisplayName= \"Clash Way TUN\"");
+            registered = true;
+            // Deny network logons. Only the installing account gets local
+            // query/enumerate-dependents/start/stop rights, never change-config or DACL access.
+            Sc("sdset " + NameId + " D:P(D;;GA;;;NU)(A;;GA;;;SY)(A;;GA;;;BA)(A;;LCSWRPWP;;;" + user.Value + ")");
+        } catch {
+            if (registered) Sc("delete " + NameId);
+            Directory.Delete(moved ? Root : stage, true);
+            throw;
+        }
+    }
+
+    static void Remove()
+    {
+        if (!String.Equals(Registry.GetValue(RegistryPath, "ImagePath", null) as string,
+                           "\"" + Installed + "\"", StringComparison.OrdinalIgnoreCase) ||
+            (File.GetAttributes(Root) & FileAttributes.ReparsePoint) != 0)
+            throw new IOException("Refusing to remove an unknown installation");
+        using (var service = new ServiceController(NameId)) {
+            if (service.Status != ServiceControllerStatus.Stopped)
+                throw new InvalidOperationException("Disable TUN before removing the service");
+        }
+        Sc("delete " + NameId);
+        for (int i = 0; ; i++) {
+            try { Directory.Delete(Root, true); return; }
+            catch (IOException) { if (i >= 30) throw; Thread.Sleep(100); }
+            catch (UnauthorizedAccessException) { if (i >= 30) throw; Thread.Sleep(100); }
+        }
+    }
+
+    // Validate the actual owner of both listening sockets before redirecting
+    // host traffic. TCP_TABLE_OWNER_PID_LISTENER includes the owning PID.
+    [DllImport("iphlpapi.dll")]
+    static extern uint GetExtendedTcpTable(byte[] table, ref int size, bool sort, int family, int kind, int reserved);
+
+    [DllImport("iphlpapi.dll")]
+    static extern uint GetExtendedUdpTable(byte[] table, ref int size, bool sort, int family, int kind, int reserved);
+
+    static bool Owns(int pid, ushort socks, ushort dns)
+    {
+        int size = 0;
+        GetExtendedTcpTable(null, ref size, false, 2, 3, 0);
+        var table = new byte[size];
+        if (size < 4 || GetExtendedTcpTable(table, ref size, false, 2, 3, 0) != 0) return false;
+        bool found = false;
+        for (int i = 4; i + 24 <= size && (i - 4) / 24 < BitConverter.ToInt32(table, 0); i += 24) {
+            int addr = BitConverter.ToInt32(table, i + 4);
+            if (BitConverter.ToInt32(table, i + 20) != pid || (addr != 0 && addr != 0x0100007f)) continue;
+            int port = table[i + 8] * 256 + table[i + 9];
+            found |= port == socks;
+        }
+        if (!found) return false;
+        // This version of Mihomo's DNS listener uses UDP, not TCP.
+        size = 0;
+        GetExtendedUdpTable(null, ref size, false, 2, 1, 0);
+        table = new byte[size];
+        if (size < 4 || GetExtendedUdpTable(table, ref size, false, 2, 1, 0) != 0) return false;
+        for (int i = 4; i + 12 <= size && (i - 4) / 12 < BitConverter.ToInt32(table, 0); i += 12) {
+            if (BitConverter.ToInt32(table, i + 8) == pid && BitConverter.ToInt32(table, i) == 0x0100007f &&
+                table[i + 4] * 256 + table[i + 5] == dns) return true;
+        }
+        return false;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+
+    static void VerifyOwner(Process process)
+    {
+        IntPtr token;
+        if (!OpenProcessToken(process.Handle, 8, out token)) throw new Win32Exception();
+        try {
+            using (var identity = new WindowsIdentity(token)) {
+                if (identity.User.Value != File.ReadAllText(Path.Combine(Root, "owner")))
+                    throw new UnauthorizedAccessException("Foreign core owner");
+            }
+        } finally { CloseHandle(token); }
+        CheckCore(process.MainModule.FileName);
+    }
+
+    // The service process and its only child share a kill-on-close job. Join
+    // before launching the bridge so even a service crash cannot orphan it.
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr security, string name);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] info, int size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+    static void GuardLifetime()
+    {
+        var job = CreateJobObject(IntPtr.Zero, null);
+        // JOBOBJECT_EXTENDED_LIMIT_INFORMATION (x64), LimitFlags at byte 16.
+        var limits = new byte[144];
+        BitConverter.GetBytes(0x2000).CopyTo(limits, 16);
+        if (job == IntPtr.Zero || !SetInformationJobObject(job, 9, limits, limits.Length) ||
+            !AssignProcessToJobObject(job, Process.GetCurrentProcess().Handle))
+            throw new Win32Exception();
+        // Intentionally held by the OS until this service process exits.
+    }
+
+    Process owner, bridge;
+    int closing;
+    ClashWayTun() { ServiceName = NameId; CanShutdown = true; AutoLog = false; }
+
+    protected override void OnStart(string[] args)
+    {
+        try { StartBridge(args); }
+        catch (Exception error) {
+            File.WriteAllText(Path.Combine(Root, "startup-error.txt"), error.GetType().Name + ": " + error.Message + Environment.NewLine + error.StackTrace);
+            throw;
+        }
+    }
+
+    void StartBridge(string[] args)
+    {
+        if (args.Length != 3 && !(args.Length == 4 && args[3] == "scoped"))
+            throw new ArgumentException("Expected a local core and its ports");
+        ushort socks = UInt16.Parse(args[1]), dns = UInt16.Parse(args[2]);
+        owner = Process.GetProcessById(Int32.Parse(args[0]));
+        VerifyOwner(owner);
+        // The REST controller may respond before both listeners are bound.
+        for (int i = 0; i < 20 && !owner.HasExited && !Owns(owner.Id, socks, dns); i++)
+            Thread.Sleep(75);
+        if (socks == 0 || dns == 0 || dns == socks || owner.HasExited || !Owns(owner.Id, socks, dns))
+            throw new InvalidOperationException("Missing user listeners");
+        string exe = Path.Combine(Root, "mihomo.exe");
+        CheckCore(exe);
+        string config = Path.Combine(Root, "bridge.yaml");
+        File.WriteAllText(config, Config(socks, dns, args.Length == 4));
+        GuardLifetime();
+        var start = new ProcessStartInfo(exe, "-d . -f bridge.yaml") {
+            WorkingDirectory = Root, CreateNoWindow = true, UseShellExecute = false
+        };
+        bridge = Process.Start(start);
+        ThreadPool.QueueUserWorkItem(delegate {
+            while (Interlocked.CompareExchange(ref closing, 0, 0) == 0) {
+                if (owner.HasExited || bridge.HasExited) { Stop(); return; }
+                Thread.Sleep(150);
+            }
+        });
+    }
+
+    protected override void OnShutdown() { OnStop(); }
+    protected override void OnStop()
+    {
+        if (Interlocked.Exchange(ref closing, 1) != 0) return;
+        try { if (bridge != null && !bridge.HasExited) bridge.Kill(); }
+        catch (InvalidOperationException) { }
+        if (bridge != null) bridge.WaitForExit(3000);
+    }
+
+    static string Config(ushort socks, ushort dns, bool scoped)
+    {
+        return @"mode: rule
+log-level: silent
+mixed-port: 0
+ipv6: " + (scoped ? "false" : "true") + @"
+tun:
+  enable: true
+  device: ClashWay
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: false
+  mtu: 1500
+  dns-hijack: ['any:53']
+" + (scoped ? "  route-address: [203.0.113.254/32]\n  inet6-address: []\n" : "") + @"dns:
+  enable: true
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  nameserver: ['127.0.0.1:" + dns + @"']
+proxies:
+  - {name: UserCore, type: socks5, server: 127.0.0.1, port: " + socks + @", udp: true}
+rules:
+  - MATCH,UserCore
+";
+    }
+}
