@@ -13,7 +13,7 @@ use tokio::time::{sleep, timeout};
 use windows_sys::Win32::{
     NetworkManagement::{
         IpHelper::{ConvertInterfaceAliasToLuid, GetBestInterface, GetIfEntry2, MIB_IF_ROW2},
-        Ndis::IfOperStatusUp,
+        Ndis::{IfOperStatusDown, IfOperStatusUp},
     },
     UI::Shell::IsUserAnAdmin,
 };
@@ -41,6 +41,19 @@ fn adapter() -> Option<MIB_IF_ROW2> {
 
 pub(crate) fn adapter_exists() -> bool {
     adapter().is_some()
+}
+
+// After a forced bridge exit IP Helper can retain a down Meta Tunnel row
+// indefinitely even though the adapter is absent from Get-NetAdapter.
+// Let the driver reclaim it on the next launch. Never delete a device here.
+fn blocks_start(row: &MIB_IF_ROW2) -> bool {
+    row.OperStatus != IfOperStatusDown
+        || !row
+            .Description
+            .iter()
+            .copied()
+            .take_while(|c| *c != 0)
+            .eq("Meta Tunnel".encode_utf16())
 }
 
 pub(super) fn routed() -> bool {
@@ -206,7 +219,7 @@ async fn change(
     if current == enable {
         return Ok(());
     }
-    if enable && adapter().is_some() {
+    if enable && (service::running() || adapter().as_ref().is_some_and(blocks_start)) {
         return Err(
             "The ClashWay adapter is already in use. Close the other session and retry.".into(),
         );
@@ -282,6 +295,21 @@ pub async fn set_tun_enabled(
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn only_a_down_meta_tunnel_can_be_reclaimed_after_a_crash() {
+        let mut row = MIB_IF_ROW2 {
+            OperStatus: IfOperStatusDown,
+            ..Default::default()
+        };
+        assert!(blocks_start(&row));
+        for (field, unit) in row.Description.iter_mut().zip("Meta Tunnel".encode_utf16()) {
+            *field = unit;
+        }
+        assert!(!blocks_start(&row));
+        row.OperStatus = IfOperStatusUp;
+        assert!(blocks_start(&row));
+    }
 
     #[test]
     fn only_session_can_request_the_managed_adapter() {
