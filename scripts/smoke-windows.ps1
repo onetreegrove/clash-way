@@ -104,9 +104,26 @@ foreach ($mode in 'manual', 'auto') {
 if ($LASTEXITCODE -ne 0) { throw 'Installed helper did not register the service' }
 $registration = 'HKLM:\SYSTEM\CurrentControlSet\Services\ClashWayTun'
 Set-ItemProperty $registration -Name ClashWayProtocol -Value 1
-$upgrade = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S', '/UPDATE', "/D=$dest" -PassThru -Wait
-if ($upgrade.ExitCode -ne 0 -or (Get-ItemProperty $registration).ClashWayProtocol -ne 2) {
-    throw 'The installer did not upgrade the TUN service'
+# Exercise the same passive upgrade and restart used by the in-app updater.
+# NSIS must recover the original install directory without an explicit /D.
+Set-Content -LiteralPath (Join-Path $data 'config/app.yaml') -Value "sysProxy:`n  enable: false`nautoCheckUpdate: false"
+$marker = Join-Path $data 'update-preservation.txt'
+Set-Content $marker 'preserved'
+$upgrade = Start-Process -FilePath $installer[0].FullName -ArgumentList '/P', '/UPDATE', '/R' -PassThru
+if (!$upgrade.WaitForExit(90000) -or $upgrade.ExitCode -ne 0) { throw 'Passive upgrade failed or timed out' }
+for ($i = 0; $i -lt 60; $i++) {
+    $restarted = @(Get-Process -Name $gui[0].BaseName -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $gui[0].FullName })
+    if ($restarted.Count -eq 1) { break }
+    Start-Sleep -Milliseconds 500
+}
+if ($restarted.Count -ne 1) { throw 'Upgrade did not restart the application in the original directory' }
+try {
+    if ((Get-Content $marker) -cne 'preserved') { throw 'Upgrade removed application data' }
+    if ((Get-Content (Join-Path $data 'config/app.yaml') -Raw) -notmatch 'autoCheckUpdate:\s*false') { throw 'Upgrade lost the update preference' }
+    if ((Get-ItemProperty $registration).ClashWayProtocol -ne 2) { throw 'The installer did not upgrade the TUN service' }
+    Write-Output 'Verified passive update, restart, data preservation and TUN service upgrade'
+} finally {
+    if (!$restarted[0].HasExited) { $restarted[0].Kill(); $restarted[0].WaitForExit() }
 }
 $uninstall = Start-Process -FilePath "$dest/uninstall.exe" -ArgumentList '/S', "_?=$dest" -PassThru -Wait
 if ($uninstall.ExitCode -ne 0 -or (Test-Path $registration) -or (Test-Path "$env:ProgramFiles/Clash Way TUN")) {

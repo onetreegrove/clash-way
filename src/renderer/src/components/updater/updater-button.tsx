@@ -20,11 +20,16 @@ const UpdaterButton: React.FC<Props> = (props) => {
   const [openModal, setOpenModal] = useState(false)
   const { data: latest } = useSWR(
     (autoCheckUpdate ?? (platform === 'win32' && !!appConfig)) ? 'checkUpdate' : null,
-    () => invokeCommand<Release | null>('check_update', { manual: false }),
+    () => {
+      const check = invokeCommand<Release | null>('check_update', { manual: false })
+      // SWR pauses polling on a cached error. Keep the next scheduled Windows
+      // check after a transient outage. Manual checks still report the error.
+      return platform === 'win32' ? check.catch(() => null) : check
+    },
     {
       refreshInterval: 1000 * 60 * 60 * 6,
       revalidateOnFocus: false,
-      ...(platform === 'win32' && { shouldRetryOnError: false })
+      refreshWhenHidden: platform === 'win32'
     }
   )
   if (!latest) return <>{props.children}</>
