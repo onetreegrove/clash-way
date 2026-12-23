@@ -189,6 +189,15 @@ internal sealed class ClashWayTun : ServiceBase
         // Intentionally held by the OS until this service process exits.
     }
 
+    // Only the service and the verified bridge share this private session-0
+    // console. SIGINT lets Mihomo close Wintun before the process exits.
+    delegate bool ConsoleHandler(uint signal);
+    static readonly ConsoleHandler HandleSignal = delegate(uint signal) { return signal == 0; };
+    [DllImport("kernel32.dll")] static extern bool FreeConsole();
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool AllocConsole();
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(ConsoleHandler handler, bool add);
+    [DllImport("kernel32.dll")] static extern bool GenerateConsoleCtrlEvent(uint signal, uint processGroup);
+
     Process owner, bridge;
     int closing;
     ClashWayTun() { ServiceName = NameId; CanShutdown = true; AutoLog = false; }
@@ -219,8 +228,10 @@ internal sealed class ClashWayTun : ServiceBase
         string config = Path.Combine(Root, "bridge.yaml");
         File.WriteAllText(config, Config(socks, dns, args.Length == 4));
         GuardLifetime();
+        FreeConsole();
+        if (!AllocConsole() || !SetConsoleCtrlHandler(HandleSignal, true)) throw new Win32Exception();
         var start = new ProcessStartInfo(exe, "-d . -f bridge.yaml") {
-            WorkingDirectory = Root, CreateNoWindow = true, UseShellExecute = false
+            WorkingDirectory = Root, UseShellExecute = false
         };
         bridge = Process.Start(start);
         ThreadPool.QueueUserWorkItem(delegate {
@@ -235,9 +246,11 @@ internal sealed class ClashWayTun : ServiceBase
     protected override void OnStop()
     {
         if (Interlocked.Exchange(ref closing, 1) != 0) return;
-        try { if (bridge != null && !bridge.HasExited) bridge.Kill(); }
+        if (bridge == null || bridge.HasExited) return;
+        if (GenerateConsoleCtrlEvent(0, 0) && bridge.WaitForExit(3000)) return;
+        try { bridge.Kill(); }
         catch (InvalidOperationException) { }
-        if (bridge != null) bridge.WaitForExit(3000);
+        bridge.WaitForExit(2000);
     }
 
     static string Config(ushort socks, ushort dns, bool scoped)

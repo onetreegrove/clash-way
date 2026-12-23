@@ -221,8 +221,11 @@ pub async fn stop() {
         }
     })
     .await;
-    for _ in 0..40 {
-        if !running() && !tun::adapter_exists() {
+    // SERVICE_STOP_PENDING is not a completed stop. Wait for both SCM and
+    // IP Helper so that an immediately following restart can reuse the alias.
+    for _ in 0..100 {
+        let stopped = Service::open().and_then(|s| s.state()) == Ok(SERVICE_STOPPED);
+        if stopped && !tun::adapter_exists() {
             return;
         }
         sleep(Duration::from_millis(100)).await;

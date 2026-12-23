@@ -7,6 +7,14 @@ $work=Join-Path $PSScriptRoot 'work'
 $log=Join-Path $work 'result.log'
 Set-Location $work
 Add-Type -AssemblyName System.ServiceProcess
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class TunProbe {
+    [DllImport("iphlpapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint ConvertInterfaceAliasToLuid(string alias, out ulong luid);
+}
+'@
 function Record-Result([string]$line) { Add-Content -LiteralPath $log -Encoding UTF8 -Value $line }
 $core=$null
 try {
@@ -84,6 +92,27 @@ rules:
     }
     $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(10))
     if (!$Crash -and $core.HasExited){throw 'Service stopped user core'}
+    if (!$Crash) {
+        [uint64]$luid=0
+        for ($i=0;$i -lt 50;$i++) {
+            if([TunProbe]::ConvertInterfaceAliasToLuid('ClashWay',[ref]$luid) -ne 0) {break}
+            Start-Sleep -Milliseconds 100
+        }
+        Record-Result "Adapter release wait ticks $i"
+        if ($i -eq 50){throw 'Adapter alias still reserved'}
+        if (!$Full) {
+            $service.Start([string[]]$arguments)
+            $service.WaitForStatus('Running',[TimeSpan]::FromSeconds(12))
+            for ($i=0;$i -lt 40;$i++){
+                Start-Sleep -Milliseconds 650
+                if((Get-NetAdapter -Name ClashWay -ErrorAction SilentlyContinue).Status -eq 'Up'){break}
+            }
+            if($i -eq 40){throw 'Immediate TUN restart failed'}
+            $service.Stop()
+            $service.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(10))
+            Record-Result 'Repeated activation passed'
+        }
+    }
     Record-Result 'PASS'
 } catch {
     Record-Result "FAIL line $($_.InvocationInfo.ScriptLineNumber) $($_.Exception.GetBaseException().Message)"
