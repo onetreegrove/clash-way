@@ -56,7 +56,7 @@ describe('MainBootstrap', () => {
       expect(await screen.findByText('runtime')).toBeInTheDocument()
       expect(invokeCommand).toHaveBeenCalledWith('recover_windows_on_webview_ready')
       expect(recoverTunOnWebviewReady).not.toHaveBeenCalled()
-      expect(cardAvailable('tun')).toBe(false)
+      expect(cardAvailable('tun')).toBe(true)
       expect(cardAvailable('substore')).toBe(false)
       expect(cardAvailable('sysproxy')).toBe(true)
     } finally {

@@ -10,6 +10,7 @@ import { setTunEnabled } from '@renderer/platform/tun'
 import { useTunState } from '@renderer/hooks/use-tun-state'
 import { showErrorSync } from '@renderer/utils/error-display'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
+import { platform } from '@renderer/utils/init'
 import { useTranslation } from 'react-i18next'
 
 interface Props {
@@ -38,6 +39,10 @@ const TunSwitcher: React.FC<Props> = (props) => {
   })
   const transform = tf ? { x: tf.x, y: tf.y, scaleX: 1, scaleY: 1 } : null
   const onChange = async (enable: boolean): Promise<void> => {
+    if (platform === 'win32' && enable && tunState?.authorizationState !== 'authorized') {
+      navigate('/tun')
+      return
+    }
     setPending(true)
     try {
       await setTunEnabled(enable)

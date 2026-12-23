@@ -28,6 +28,8 @@ struct TestPause {
 pub struct ProfileState {
     root: PathBuf,
     mutation_lock: Mutex<()>,
+    #[cfg(windows)]
+    pub(crate) windows_tun: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     lifecycle_pause: Mutex<Option<TestPause>>,
     #[cfg(test)]
@@ -41,6 +43,8 @@ impl ProfileState {
         Self {
             root,
             mutation_lock: Mutex::new(()),
+            #[cfg(windows)]
+            windows_tun: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             lifecycle_pause: Mutex::new(None),
             #[cfg(test)]
@@ -409,7 +413,10 @@ impl ProfileState {
         // Imported profiles and overrides cannot opt into a privileged mode.
         #[cfg(windows)]
         {
-            runtime["tun"] = serde_json::json!({"enable": false});
+            crate::windows::tun::apply(
+                &mut runtime,
+                self.windows_tun.load(std::sync::atomic::Ordering::Acquire),
+            )?;
         }
         Ok(runtime)
     }

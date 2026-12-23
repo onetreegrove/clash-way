@@ -26,16 +26,23 @@ try {
     if ($yaml -notmatch '(?m)^tun:\s*\r?\n\s+enable: false') { throw 'TUN must be disabled' }
     if ($yaml -notmatch '(?m)^external-controller: 127\.0\.0\.1:(\d+)') { throw 'No local controller' }
     $api = "http://127.0.0.1:$($Matches[1])"
-    $version = Invoke-RestMethod "$api/version" -NoProxy -TimeoutSec 5
-    if ($version.version -notmatch '1\.18\.9') { throw 'Unexpected controller version' }
-    $config = Invoke-RestMethod "$api/configs" -NoProxy -TimeoutSec 5
-    if ($config.'mixed-port' -ne 7890 -or $config.tun.enable) { throw 'Unexpected active port or TUN state' }
+    $admin = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $response = Invoke-WebRequest "$api/version" -NoProxy -TimeoutSec 5 -SkipHttpErrorCheck
+    if ($admin) {
+        if ($response.StatusCode -ne 401) { throw 'Elevated controller must require authentication' }
+        if ($yaml -notmatch '(?m)^mixed-port: 7890\s*$') { throw 'Unexpected mixed port' }
+    } else {
+        $version = $response.Content | ConvertFrom-Json
+        if ($version.version -notmatch '1\.18\.9') { throw 'Unexpected controller version' }
+        $config = Invoke-RestMethod "$api/configs" -NoProxy -TimeoutSec 5
+        if ($config.'mixed-port' -ne 7890 -or $config.tun.enable) { throw 'Unexpected active port or TUN state' }
+    }
     foreach ($scheme in 'http', 'socks5') {
         # Check the actual TCP peer so a localhost bypass cannot pass the test.
-        $reply = @(curl.exe --silent --show-error --fail --max-time 10 --noproxy bypass.invalid --proxy "${scheme}://127.0.0.1:7890" --write-out '\n%{remote_port}' "$api/version")
-        if ($LASTEXITCODE -ne 0 -or $reply[-1] -ne '7890') { throw "$scheme proxy did not accept the request" }
+        $reply = @(curl.exe --silent --show-error --max-time 10 --noproxy bypass.invalid --proxy "${scheme}://127.0.0.1:7890" --write-out '\n%{remote_port}-%{http_code}' "$api/version")
+        if ($LASTEXITCODE -ne 0 -or $reply[-1] -ne "7890-$($response.StatusCode)") { throw "$scheme proxy did not accept the request" }
         $body = $reply[0..($reply.Count - 2)] -join "`n" | ConvertFrom-Json
-        if ($body.version -ne $version.version) { throw "$scheme proxy returned the wrong response" }
+        if (($body | ConvertTo-Json -Compress) -ne ($response.Content | ConvertFrom-Json | ConvertTo-Json -Compress)) { throw "$scheme proxy returned the wrong response" }
         Write-Output "Verified $scheme forwarding through port 7890"
     }
     $child = @(Get-Process -Name mihomo | Where-Object { $_.Path -eq $core })

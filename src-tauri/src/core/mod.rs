@@ -635,8 +635,23 @@ impl CoreState {
             inner.generation
         };
 
-        let privileged = tun_enabled(&config);
-        let configured_controller_secret = if privileged {
+        let privileged = requires_privileged_lease(&config);
+        #[cfg(windows)]
+        let secure_controller = {
+            let elevated = crate::windows::tun::elevated();
+            if tun_enabled(&config) && !elevated {
+                return self
+                    .fail_attempt(
+                        generation,
+                        "Windows TUN requires administrator rights".into(),
+                    )
+                    .await;
+            }
+            elevated
+        };
+        #[cfg(not(windows))]
+        let secure_controller = privileged;
+        let configured_controller_secret = if secure_controller {
             None
         } else {
             match controller_secret_from_config(&config) {
@@ -650,7 +665,7 @@ impl CoreState {
         for _ in 0..START_ATTEMPTS {
             // A failed privileged attempt may have disclosed its controller capability.
             // Never carry that capability into a replacement root process.
-            let controller_secret = if privileged {
+            let controller_secret = if secure_controller {
                 match generation_secret() {
                     Ok(secret) => Some(secret),
                     Err(error) => return self.fail_attempt(generation, error).await,
@@ -731,6 +746,15 @@ impl CoreState {
             };
             match health {
                 Ok(()) => {
+                    #[cfg(windows)]
+                    if tun_enabled(&config) {
+                        if let Err(error) =
+                            crate::windows::tun::verify(port, controller_secret.as_deref()).await
+                        {
+                            self.discard_staged_runtime_config(&staged);
+                            return self.fail_attempt(generation, error).await;
+                        }
+                    }
                     #[cfg(windows)]
                     if let Some(port) = config
                         .get("mixed-port")
@@ -865,7 +889,12 @@ impl CoreState {
             return Ok((child, CoreChildKind::PrivilegedLease));
         }
 
-        let child = core_command(&self.sidecar_path)
+        let mut command = core_command(&self.sidecar_path);
+        #[cfg(windows)]
+        if let Some(secret) = generation_secret {
+            command.env("CLASH_OVERRIDE_SECRET", secret);
+        }
+        let child = command
             .arg("-d")
             .arg(&self.data_dir)
             .arg("-f")
@@ -1027,6 +1056,18 @@ impl CoreState {
     }
 
     async fn stop_with_restart_reset(&self, reset_restart_count: bool) -> Result<(), String> {
+        #[cfg(windows)]
+        if self
+            .runtime_config()
+            .is_ok_and(|config| tun_enabled(&config))
+        {
+            // Shutdown has already marked the app closing, so active_controller()
+            // intentionally refuses new requests. Use only our current child.
+            let controller = self.inner.lock().await.active_controller.clone();
+            if let Some(controller) = controller {
+                crate::windows::tun::close_adapter(&controller).await;
+            }
+        }
         let (owned, stopping) = {
             let mut inner = self.inner.lock().await;
             inner.generation = inner.generation.wrapping_add(1);
@@ -1123,7 +1164,7 @@ impl CoreState {
         }
         self.pause_operation_if_hooked().await;
         let before = command_snapshot(self).await?;
-        let expected_kind = if tun_enabled(&config) {
+        let expected_kind = if requires_privileged_lease(&config) {
             CoreChildKind::PrivilegedLease
         } else {
             CoreChildKind::Direct
@@ -1287,7 +1328,7 @@ impl CoreState {
             .map_err(DelayedRestartBeginError::restored)?;
 
         if let PreviousCoreMode::Running(kind) = previous_mode {
-            let expected_kind = if tun_enabled(&previous.config) {
+            let expected_kind = if requires_privileged_lease(&previous.config) {
                 CoreChildKind::PrivilegedLease
             } else {
                 CoreChildKind::Direct
@@ -1849,7 +1890,7 @@ impl CoreState {
     ) -> Result<ApplyRuntimeTransaction, ApplyRuntimeBeginError> {
         let operation_guard = self.operation_lock.clone().lock_owned().await;
         self.pause_operation_if_hooked().await;
-        let candidate_kind = if tun_enabled(&candidate_runtime) {
+        let candidate_kind = if requires_privileged_lease(&candidate_runtime) {
             CoreChildKind::PrivilegedLease
         } else {
             CoreChildKind::Direct
@@ -2482,6 +2523,8 @@ async fn recover_after_exit(app: AppHandle) {
         return;
     }
     let proxy = app.state::<crate::sys::SystemProxyState>();
+    #[cfg(windows)]
+    crate::windows::tun::clear(&app, &profiles);
     let was_enabled = proxy.snapshot().await.enabled;
     if let Err(error) = crate::sys::release_after_core_exit(&app).await {
         log::error!("system proxy recovery failed: {error}");
@@ -2763,6 +2806,10 @@ fn fail_start(inner: &mut CoreInner, error: String) {
     inner.generation = inner.generation.wrapping_add(1);
 }
 
+fn requires_privileged_lease(config: &Value) -> bool {
+    cfg!(target_os = "macos") && tun_enabled(config)
+}
+
 fn tun_enabled(config: &Value) -> bool {
     config
         .get("tun")
@@ -3006,6 +3053,8 @@ pub async fn stop_core(
     let _lock = profiles.lock_mutations().await;
     crate::sys::disable_system_proxy_before_stop(&app).await?;
     let snapshot = state.stop_operation().await?;
+    #[cfg(windows)]
+    crate::windows::tun::clear(&app, &profiles);
     #[cfg(target_os = "macos")]
     app.state::<crate::tun::dns::DnsOwnershipState>()
         .restore()

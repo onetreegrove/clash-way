@@ -40,6 +40,8 @@ jobs:
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
       - name: Exercise WinINet and restore the hosted runner's original proxy
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml windows_native_proxy_roundtrip -- --ignored --test-threads=1
+      - name: Exercise Windows TUN on an isolated documentation route
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml windows_tun_roundtrip -- --ignored --test-threads=1
       - run: pnpm tauri build --bundles nsis
       - name: Verify installed binaries and startup
         run: ./scripts/smoke-windows.ps1

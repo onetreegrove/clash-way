@@ -20,7 +20,7 @@ const availableCards = new Set<SiderCardKey>([
 ])
 // Read platform after BootstrapGate has received native app information.
 export function cardAvailable(key: SiderCardKey): boolean {
-  if (platform === 'win32' && (key === 'tun' || key === 'substore')) return false
+  if (platform === 'win32' && key === 'substore') return false
   return availableCards.has(key)
 }
 

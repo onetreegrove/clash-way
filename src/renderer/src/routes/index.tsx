@@ -4,6 +4,7 @@ import { Navigate } from 'react-router-dom'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { cardAvailable } from '@renderer/platform/features'
+import { platform } from '@renderer/utils/init'
 import { getSiderCardRoute } from '@renderer/utils/sider'
 
 const Traffic = lazy(() => import('@renderer/pages/traffic'))
@@ -22,6 +23,12 @@ const CoreStatus = lazy(() => import('@renderer/pages/core-status'))
 const Settings = lazy(() => import('@renderer/pages/runtime-settings'))
 const Sysproxy = lazy(() => import('@renderer/pages/sysproxy'))
 const Tun = lazy(() => import('@renderer/pages/tun'))
+
+const WindowsTun = lazy(() => import('@renderer/pages/windows-tun'))
+
+function TunPage(): React.JSX.Element {
+  return platform === 'win32' ? <WindowsTun /> : <Tun />
+}
 
 function PlatformPage({ card, children }: { card: SiderCardKey; children: ReactNode }): ReactNode {
   return cardAvailable(card) ? page(children) : <Navigate to="/profiles" replace />
@@ -76,7 +83,7 @@ const routes = [
     path: '/tun',
     element: (
       <PlatformPage card="tun">
-        <Tun />
+        <TunPage />
       </PlatformPage>
     )
   },

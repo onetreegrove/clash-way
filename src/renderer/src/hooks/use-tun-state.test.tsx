@@ -37,13 +37,16 @@ afterEach(() => {
 })
 
 describe('useTunState', () => {
-  it('does not request or subscribe to TUN on Windows', () => {
+  it('reads Windows TUN authorization and listens for changes', async () => {
     applyAppInfo({ platform: 'win32', version: '1.9.6' })
     try {
+      getTunState.mockResolvedValueOnce(initialState)
+      listenTunState.mockResolvedValueOnce(() => undefined)
+      listenTunError.mockResolvedValueOnce(() => undefined)
       render(<Probe />)
-      expect(getTunState).not.toHaveBeenCalled()
-      expect(listenTunState).not.toHaveBeenCalled()
-      expect(listenTunError).not.toHaveBeenCalled()
+      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('notAuthorized'))
+      expect(listenTunState).toHaveBeenCalledOnce()
+      expect(listenTunError).toHaveBeenCalledOnce()
     } finally {
       applyAppInfo({ platform: 'darwin', version: '1.9.6' })
     }

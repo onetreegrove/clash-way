@@ -201,6 +201,10 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             tun::commands::recover_tun_on_webview_ready,
             #[cfg(windows)]
+            windows::tun::get_tun_state,
+            #[cfg(windows)]
+            windows::tun::set_tun_enabled,
+            #[cfg(windows)]
             windows::recover_windows_on_webview_ready
         ])
         .setup(move |app| {
