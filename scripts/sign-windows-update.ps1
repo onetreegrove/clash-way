@@ -46,6 +46,8 @@ if ($LASTEXITCODE) { throw 'Signed Windows update check failed' }
 Move-Item "$out/update.pub" $fixture
 Copy-Item "$out/latest-windows.json" $fixture
 Copy-Item $test.executable "$fixture/check-update.exe"
-(Get-ChildItem $out -File) | ForEach-Object {
+$checksums = (Get-ChildItem $out -File) | ForEach-Object {
     '{0}  {1}' -f (Get-FileHash $_.FullName).Hash.ToLowerInvariant(), $_.Name
-} | Set-Content "$out/SHA256SUMS-windows" -Encoding ascii
+}
+# Keep newline characters out of filenames read by macOS shasum.
+[IO.File]::WriteAllText("$out/SHA256SUMS-windows", ($checksums -join "`n") + "`n", [Text.Encoding]::ASCII)

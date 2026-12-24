@@ -99,6 +99,18 @@ foreach ($mode in 'manual', 'auto') {
 }
 
 
+# A locked component must stop silent replacement before any other file
+# changes. The regular passive upgrade below must still work afterwards.
+$locked = [IO.File]::Open($gui[0].FullName, 'Open', 'Read', 'Read')
+try {
+    $blocked = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S', '/UPDATE', "/D=$dest" -PassThru
+    if (!$blocked.WaitForExit(30000) -or $blocked.ExitCode -eq 0) {
+        throw 'Expected a nonzero installer exit for a locked application'
+    }
+} finally {
+    $locked.Dispose()
+}
+
 # Use the installed helper and actual NSIS uninstaller on the disposable host.
 & $helper install
 if ($LASTEXITCODE -ne 0) { throw 'Installed helper did not register the service' }
