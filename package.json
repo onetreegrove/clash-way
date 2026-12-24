@@ -1,6 +1,6 @@
 {
   "name": "clash-way",
-  "version": "2.0.0-rc.1",
+  "version": "2.0.0-rc.2",
   "description": "Clash Way",
   "type": "module",
   "main": "./out/main/index.js",
