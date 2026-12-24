@@ -220,15 +220,14 @@ pub async fn apply_runtime_settings(
         if proxy.enabled || proxy.recovering || crate::windows::tun::desired(&profiles) {
             return Err("Disable system proxy and TUN before changing the mixed port.".into());
         }
-        if value != &current["mixed-port"] {
-            if ["port", "socks-port", "redir-port", "tproxy-port"]
+        if value != &current["mixed-port"]
+            && (["port", "socks-port", "redir-port", "tproxy-port"]
                 .iter()
                 .any(|key| current[*key] == *value)
                 || std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
-                || std::net::UdpSocket::bind(("127.0.0.1", port)).is_err()
-            {
-                return Err("mixedPortUnavailable".into());
-            }
+                || std::net::UdpSocket::bind(("127.0.0.1", port)).is_err())
+        {
+            return Err("mixedPortUnavailable".into());
         }
     }
     let candidate = section_candidate(current, patch)?;

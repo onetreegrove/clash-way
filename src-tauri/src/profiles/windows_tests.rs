@@ -304,7 +304,13 @@ async fn phase_two_subscription_change_usage_and_rollback() {
         ] {
             let (mut socket, _) = listener.accept().await.unwrap();
             let mut buffer = [0; 4096];
-            socket.read(&mut buffer).await.unwrap();
+            let mut used = 0;
+            while !buffer[..used].windows(4).any(|w| w == b"\r\n\r\n") {
+                assert!(used < buffer.len(), "request headers too large");
+                let n = socket.read(&mut buffer[used..]).await.unwrap();
+                assert!(n > 0, "incomplete request headers");
+                used += n;
+            }
             socket
                 .write_all(
                     format!("HTTP/1.1 200 OK\r\n{header}Connection: close\r\n\r\n{body}")
