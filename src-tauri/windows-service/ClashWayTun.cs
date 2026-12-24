@@ -18,7 +18,7 @@ internal sealed class ClashWayTun : ServiceBase
 {
     const string NameId = "ClashWayTun";
     const string Binary = "ClashWayTun.exe";
-    const string CoreHash = "2E50C1C4600730AF9B6C6B580E9C549B3A112B110A53A8C23BE0436B6EAC04F7";
+    const string CoreHash = "C9FD94DDD922BBF0151D046F3B3DB4F4BE02DA9F8BFC32CF288ACDE0CD507F27";
     static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Clash Way TUN");
     static readonly string Installed = Path.Combine(Root, Binary);
     static readonly string Self = typeof(ClashWayTun).Assembly.Location;

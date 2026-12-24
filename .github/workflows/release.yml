@@ -38,13 +38,13 @@ jobs:
           - arch: arm64
             runner: macos-15
             target: aarch64-apple-darwin
-            sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-arm64-v1.18.9.gz
-            sidecar_sha256: 909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907
+            sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-darwin-arm64-v1.19.35.gz
+            sidecar_sha256: 059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05
           - arch: x86_64
             runner: macos-15-intel
             target: x86_64-apple-darwin
-            sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.18.9/mihomo-darwin-amd64-compatible-v1.18.9.gz
-            sidecar_sha256: 98c752f8e5de8e50134ea2e377ea9d918980668b52628427f71fbd5c202a1eca
+            sidecar_url: https://github.com/MetaCubeX/mihomo/releases/download/v1.19.35/mihomo-darwin-amd64-compatible-v1.19.35.gz
+            sidecar_sha256: fd30b232d11f0e3c7e5ac049bbf26bf84d9aeecca5de528eb739a84e2ddb18ed
 
     steps:
       - name: Checkout repository

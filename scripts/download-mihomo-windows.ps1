@@ -1,10 +1,10 @@
 # Windows x64, including CPUs without AVX. Check both the distribution and
 # the exact executable that Tauri will copy alongside the desktop app.
 $ErrorActionPreference = 'Stop'
-$version = '1.18.9'
+$version = '1.19.35'
 $asset = 'mihomo-windows-amd64-compatible'
-$zipHash = '30369f99d8ccc1e5b1fbb79e4c993cd9fc879be9b56d1ca908327b8e675d0b00'
-$exeHash = '2e50c1c4600730af9b6c6b580e9c549b3a112b110a53a8c23be0436b6eac04f7'
+$zipHash = 'ef7dd4dfd66a3c0f89325b6a69a946ca0962f5419c2e35df70d64647cde5dc6a'
+$exeHash = 'c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27'
 $bin = Join-Path $PSScriptRoot '../src-tauri/bin'
 $target = Join-Path $bin 'mihomo-x86_64-pc-windows-msvc.exe'
 if ((Test-Path -LiteralPath $target -PathType Leaf) -and (Get-FileHash -LiteralPath $target).Hash -eq $exeHash) {

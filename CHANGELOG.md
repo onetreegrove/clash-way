@@ -1,5 +1,10 @@
 # 更新日志
 
+## 2.0.0-rc.3 - 测试版
+
+- 内置 Mihomo 升级到 [v1.19.35](https://github.com/MetaCubeX/mihomo/releases/tag/v1.19.35)，修复导入包含 `type: inline` 的规则集时出现的 `unsupported vehicle type: inline` 错误。
+- 配置校验与内核启动使用同一数据目录。常见校验错误会提示具体原因，并在可用时标明节点、策略组或规则的序号。原始内核日志不会显示在报错弹窗中。
+
 ## 2.0.0-rc.2 - 2026-12-24
 
 Clash Way 的 Windows x64 预发布版，供 Windows 10/11 用户自愿试用。稳定版不会自动升级到此版本，macOS 更新渠道保持不变。

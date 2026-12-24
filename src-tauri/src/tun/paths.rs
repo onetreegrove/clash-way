@@ -10,10 +10,10 @@ use std::{
 const CODESIGN_PATH: &str = "/usr/bin/codesign";
 #[cfg(target_arch = "aarch64")]
 const EXPECTED_MIHOMO_SHA256: &str =
-    "909d7c1be413e9f3e87990a23e7392ee48ce947ae158b23d399b97d191ac1907";
+    "059cdc6ea7b10b4fdbf61be6541160a833a095f53ba1618aec3363a8c37c0f05";
 #[cfg(target_arch = "x86_64")]
 const EXPECTED_MIHOMO_SHA256: &str =
-    "98c752f8e5de8e50134ea2e377ea9d918980668b52628427f71fbd5c202a1eca";
+    "fd30b232d11f0e3c7e5ac049bbf26bf84d9aeecca5de528eb739a84e2ddb18ed";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BinaryTrustLevel {

@@ -21,7 +21,7 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 
-const SHA256: &str = "2e50c1c4600730af9b6c6b580e9c549b3a112b110a53a8c23be0436b6eac04f7";
+const SHA256: &str = "c9fd94ddd922bbf0151d046f3b3db4f4be02da9f8bfc32cf288acde0cd507f27";
 
 // Mihomo can serve /version even when another process owns the mixed port.
 // A successful TCP connect alone would accept that other process as our proxy.
@@ -116,7 +116,7 @@ fn verified_sidecar() -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?
         .with_file_name("mihomo.exe");
     let metadata = fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !metadata.is_file() || metadata.len() != 28_369_920 {
+    if !metadata.is_file() || metadata.len() != 61_241_856 {
         return Err("Invalid packaged Windows x64 Mihomo executable".into());
     }
     let mut digest = Sha256::new();

@@ -10,6 +10,23 @@ if ($install.ExitCode -ne 0) { throw "Install failed: $($install.ExitCode)" }
 $core = Join-Path $dest 'mihomo.exe'
 $expected = (Get-FileHash "$PSScriptRoot/../src-tauri/bin/mihomo-x86_64-pc-windows-msvc.exe").Hash
 if ((Get-FileHash -LiteralPath $core).Hash -ne $expected) { throw 'Installed sidecar mismatch' }
+# Validate a classical inline provider with the installed binary, including
+# elevated runners where /version is intentionally inaccessible without auth.
+$fixture = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/inline-provider"
+$candidate = Join-Path $fixture.FullName 'config.yaml'
+@'
+rule-providers:
+  local-test:
+    type: inline
+    behavior: classical
+    payload:
+      - DOMAIN,example.test
+rules:
+  - RULE-SET,local-test,DIRECT
+  - MATCH,DIRECT
+'@ | Set-Content -LiteralPath $candidate -Encoding ascii
+& $core -t -d $fixture.FullName -f $candidate
+if ($LASTEXITCODE -ne 0) { throw 'Installed Mihomo rejected the inline provider' }
 $helper = Join-Path $dest 'ClashWayTun.exe'
 if ((Get-FileHash $helper).Hash -ne (Get-FileHash "$PSScriptRoot/../src-tauri/bin/ClashWayTun.exe").Hash) { throw 'Installed TUN helper mismatch' }
 $gui = @(Get-ChildItem -LiteralPath $dest -Filter '*.exe' | Where-Object { $_.Name -notmatch '^(mihomo|uninstall|ClashWayTun)\.exe$' })
@@ -35,7 +52,7 @@ try {
         if ($yaml -notmatch '(?m)^mixed-port: 7890\s*$') { throw 'Unexpected mixed port' }
     } else {
         $version = $response.Content | ConvertFrom-Json
-        if ($version.version -notmatch '1\.18\.9') { throw 'Unexpected controller version' }
+        if ($version.version -notmatch '^v?1\.19\.35$') { throw 'Unexpected controller version' }
         $config = Invoke-RestMethod "$api/configs" -NoProxy -TimeoutSec 5
         if ($config.'mixed-port' -ne 7890 -or $config.tun.enable) { throw 'Unexpected active port or TUN state' }
     }

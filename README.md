@@ -43,7 +43,7 @@ pnpm install --frozen-lockfile
 pnpm tauri dev
 ```
 
-服务由系统自带的 .NET Framework 4.x C# 编译器构建，修改服务代码后需重新运行构建脚本。开发模式管理服务时，将 `bin/ClashWayTun.exe` 复制到应用可执行文件旁。下载脚本校验官方 Mihomo 1.18.9 amd64-compatible 压缩包和可执行文件的 SHA-256。Tauri 将该文件复制为主程序旁的 `mihomo.exe`，应用在启动前再次校验。退出开发程序后可运行检查并构建当前用户安装包。
+服务由系统自带的 .NET Framework 4.x C# 编译器构建，修改服务代码后需重新运行构建脚本。开发模式管理服务时，将 `bin/ClashWayTun.exe` 复制到应用可执行文件旁。下载脚本校验官方 Mihomo 1.19.35 amd64-compatible 压缩包和可执行文件的 SHA-256。Tauri 将该文件复制为主程序旁的 `mihomo.exe`，应用在启动前再次校验。退出开发程序后可运行检查并构建当前用户安装包。
 
 ```powershell
 pnpm check
@@ -79,7 +79,7 @@ bash scripts/prepare-substore.sh src-tauri/substore-runtime
 pnpm tauri dev
 ```
 
-下载脚本按本机架构获取 Mihomo 1.18.9，并在安装前验证固定 SHA-256。提权运行路径使用相同 hash，不应自行替换内核后跳过校验。
+下载脚本按本机架构获取 Mihomo 1.19.35，并在安装前验证固定 SHA-256。提权运行路径使用相同 hash，不应自行替换内核后跳过校验。
 
 `pnpm dev` 只启动 Vite；真实命令、系统代理和 TUN 需要 Tauri 宿主。不要将浏览器中的 mock 测试结果视为原生网络功能验收。
 

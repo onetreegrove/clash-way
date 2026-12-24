@@ -1,6 +1,7 @@
 // Windows shares the lifecycle error types without constructing lease failures.
 #[cfg_attr(windows, allow(dead_code))]
 mod privileged;
+mod validation;
 use crate::config::ConfigState;
 pub(crate) use privileged::{LeaseFailureKind, SupervisorReloadError};
 use serde::Serialize;
@@ -1761,7 +1762,9 @@ impl CoreState {
         ));
         write_runtime_config_to(&path, config, controller)?;
         if validate_candidate {
-            if let Err(error) = validate_core_config(&self.sidecar_path, &path).await {
+            if let Err(error) =
+                validation::validate_core_config(&self.sidecar_path, &self.data_dir, &path).await
+            {
                 let _ = fs::remove_file(&path);
                 return Err(error);
             }
@@ -2659,31 +2662,6 @@ fn core_command(path: &Path) -> tokio::process::Command {
         });
     }
     command
-}
-
-async fn validate_core_config(sidecar: &Path, config: &Path) -> Result<(), String> {
-    let mut child = core_command(sidecar)
-        .arg("-t")
-        .arg("-f")
-        .arg(config)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("failed to validate Mihomo runtime configuration: {error}"))?;
-    match timeout(VALIDATION_TIMEOUT, child.wait()).await {
-        Ok(Ok(status)) if status.success() => Ok(()),
-        Ok(Ok(status)) => Err(format!(
-            "Mihomo rejected generated runtime configuration with status {status}"
-        )),
-        Ok(Err(error)) => Err(format!(
-            "failed while validating Mihomo runtime configuration: {error}"
-        )),
-        Err(_) => {
-            stop_child(child).await;
-            Err("Mihomo runtime configuration validation timed out".into())
-        }
-    }
 }
 
 async fn wait_for_health(port: u16, secret: Option<&str>) -> Result<(), String> {
