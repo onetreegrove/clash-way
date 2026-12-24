@@ -198,6 +198,8 @@ pub fn run() {
             profiles::get_profile_item,
             profiles::get_profile_str,
             profiles::set_profile_str,
+            #[cfg(windows)]
+            profiles::pick_profile_file,
             profiles::add_profile_item,
             profiles::refresh_profile_item,
             profiles::update_profile_item,

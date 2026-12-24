@@ -15,7 +15,7 @@ import {
 } from '@heroui/react'
 import React, { useRef, useState } from 'react'
 import { useOverrideConfig } from '@renderer/hooks/use-override-config'
-import { ProfileFileInput } from './profile-file-input'
+import { type ProfilePicker, ProfileFileInput } from './profile-file-input'
 import { MdDeleteForever } from 'react-icons/md'
 import { FaPlus } from 'react-icons/fa6'
 import { useTranslation } from 'react-i18next'
@@ -42,7 +42,7 @@ const EditInfoModal: React.FC<Props> = (props) => {
   const inputWidth = 'w-[400px] md:w-[400px] lg:w-[600px] xl:w-[800px]'
   const { t } = useTranslation()
   const isImportMode = mode === 'import'
-  const fileInput = useRef<HTMLInputElement>(null)
+  const fileInput = useRef<ProfilePicker>(null)
   const [saving, setSaving] = useState(false)
   const remote = values.type === 'remote'
   const [openedAt] = useState(() => Date.now())
@@ -234,7 +234,7 @@ const EditInfoModal: React.FC<Props> = (props) => {
                 <Button
                   size="sm"
                   variant={values.file ? 'flat' : 'solid'}
-                  onPress={() => fileInput.current?.click()}
+                  onPress={() => fileInput.current?.open()}
                 >
                   {values.file
                     ? values.name || t('profiles.editInfo.selectFile')

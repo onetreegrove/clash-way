@@ -16,6 +16,7 @@ const messages = new Map<string, string>([
   ['No usable replacement profile', 'errors.replacement'],
   ['cannot remove the only active profile', 'errors.replacement'],
   ['A YAML profile is required', 'profiles.error.unsupportedFileType'],
+  ['Cannot read selected profile', 'errors.readProfile'],
   ['Profile exceeds the 10 MiB limit', 'errors.profileSize'],
   ['Subscription exceeds 10 MiB', 'errors.profileSize'],
   ['Expected an HTTP(S) subscription URL without embedded credentials', 'errors.url'],

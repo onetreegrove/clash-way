@@ -1439,6 +1439,50 @@ pub async fn set_profile_str(
         .await
 }
 
+// The WebView2 file input can silently ignore a programmatic click. Keep
+// selection and reading together so the webview cannot supply a file path.
+#[cfg(windows)]
+#[tauri::command]
+pub async fn pick_profile_file(window: tauri::WebviewWindow) -> Result<Option<Value>, String> {
+    use tokio::io::AsyncReadExt;
+    const LIMIT: u64 = 10 * 1024 * 1024;
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .add_filter("YAML", &["yaml", "yml"])
+        .pick_file()
+        .await
+    else {
+        return Ok(None);
+    };
+    let path = file.path();
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+    {
+        return Err("A YAML profile is required".into());
+    }
+    let input = tokio::fs::File::open(path)
+        .await
+        .map_err(|_| "Cannot read selected profile")?;
+    if !input.metadata().await.is_ok_and(|meta| meta.is_file()) {
+        return Err("Cannot read selected profile".into());
+    }
+    let mut bytes = Vec::new();
+    input
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .map_err(|_| "Cannot read selected profile")?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Profile exceeds the 10 MiB limit".into());
+    }
+    let content = std::str::from_utf8(&bytes).map_err(|_| "Expected UTF-8 subscription YAML")?;
+    Ok(Some(serde_json::json!({
+        "name": file.file_name(),
+        "content": content.trim_start_matches('\u{feff}')
+    })))
+}
+
 #[tauri::command]
 pub async fn add_profile_item(
     app: AppHandle,

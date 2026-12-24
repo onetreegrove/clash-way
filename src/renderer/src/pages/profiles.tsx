@@ -11,7 +11,11 @@ import { toast } from '@renderer/components/base/toast'
 import ProfileItem from '@renderer/components/profiles/profile-item'
 import EditInfoModal from '@renderer/components/profiles/edit-info-modal'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
-import { ProfileFileInput, readProfileFile } from '@renderer/components/profiles/profile-file-input'
+import {
+  type ProfilePicker,
+  ProfileFileInput,
+  readProfileFile
+} from '@renderer/components/profiles/profile-file-input'
 import { useEffect, useRef, useState } from 'react'
 import {
   DndContext,
@@ -43,7 +47,7 @@ const Profiles: React.FC = () => {
   const [fileOver, setFileOver] = useState(false)
   const sensors = useSensors(useSensor(PointerSensor))
   const pageRef = useRef<HTMLDivElement>(null)
-  const fileInput = useRef<HTMLInputElement>(null)
+  const fileInput = useRef<ProfilePicker>(null)
 
   const onDragEnd = async (event: DragEndEvent): Promise<void> => {
     const { active, over } = event
@@ -145,7 +149,7 @@ const Profiles: React.FC = () => {
               <DropdownMenu
                 onAction={async (key) => {
                   if (key === 'open') {
-                    fileInput.current?.click()
+                    fileInput.current?.open()
                   } else if (key === 'new') {
                     await importLocal({
                       name: t('profiles.newProfile'),
@@ -171,7 +175,7 @@ const Profiles: React.FC = () => {
           <Button
             color="primary"
             startContent={<FaPlus />}
-            onPress={() => fileInput.current?.click()}
+            onPress={() => fileInput.current?.open()}
           >
             {t('profiles.open')}
           </Button>
