@@ -84,7 +84,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && !inputs.distribute
+        if: github.event_name == 'push' && (!inputs.distribute || contains(github.ref_name, '-rc.'))
         with:
           name: windows-update-check
           path: ${{ runner.temp }}/update-check/*

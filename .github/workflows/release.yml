@@ -16,6 +16,9 @@ permissions:
 
 jobs:
   check:
+    # Windows RC tags only build the signed NSIS artifact. Do not draft a
+    # stable release or start the macOS distribution jobs for these tags.
+    if: github.ref_type != 'tag' || !contains(github.ref_name, '-rc.')
     uses: ./.github/workflows/check.yml
     with:
       ref: ${{ github.sha }}

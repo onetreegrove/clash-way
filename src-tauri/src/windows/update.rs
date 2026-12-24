@@ -55,11 +55,16 @@ impl Manifest {
         if !version.build.is_empty() || !version.pre.is_empty() || version <= *current {
             return Ok(None);
         }
-        let url = format!("{RELEASES}/download/v{version}/{}", item.filename());
-        if item.platforms.windows.url != url || item.platforms.windows.signature.trim().is_empty() {
+        item.validate_asset(&version)?;
+        Ok(Some(item))
+    }
+
+    fn validate_asset(&self, version: &Version) -> Result<(), String> {
+        let url = format!("{RELEASES}/download/v{version}/{}", self.filename());
+        if self.platforms.windows.url != url || self.platforms.windows.signature.trim().is_empty() {
             return Err("Unexpected Windows update asset or missing signature".into());
         }
-        Ok(Some(item))
+        Ok(())
     }
 
     fn verify(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
@@ -316,19 +321,78 @@ pub(crate) fn finish(app: &AppHandle, clean: bool) {
 mod tests {
     use super::*;
 
+    // Only an explicit, version-pinned test may accept a prerelease. Exercise
+    // the production parser too, to ensure stable clients ignore these assets.
+    fn release_fixture(metadata: &[u8]) -> Manifest {
+        let version = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        let current = Version::new(0, 0, 0);
+        let stable = Manifest::parse(metadata, &current).unwrap();
+        let item = if version.pre.is_empty() {
+            stable.unwrap()
+        } else {
+            assert!(version.pre.as_str().starts_with("rc."));
+            assert!(stable.is_none());
+            let rc: Manifest = serde_json::from_slice(metadata).unwrap();
+            rc.validate_asset(&version).unwrap();
+            rc
+        };
+        assert_eq!(item.version, version.to_string());
+        item
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a published Windows RC and a fresh output directory"]
+    async fn published_windows_candidate() {
+        use std::io::Write;
+        let version = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        assert!(version.pre.as_str().starts_with("rc."));
+        let key = KEY.filter(|k| !k.trim().is_empty()).unwrap();
+        let client = client().unwrap();
+        let metadata = client
+            .get(format!(
+                "{RELEASES}/download/v{version}/latest-windows.json"
+            ))
+            .timeout(Duration::from_secs(45))
+            .send()
+            .await
+            .unwrap();
+        let item = release_fixture(
+            &crate::network::bounded(metadata, 1024 * 1024)
+                .await
+                .unwrap(),
+        );
+        let response = client
+            .get(&item.platforms.windows.url)
+            .timeout(Duration::from_secs(300))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let bytes = receive(response, |_, _| {}).await.unwrap();
+        item.verify(key, &bytes).unwrap();
+        assert!(item.verify(key, &bytes[..bytes.len() - 1]).is_err());
+        let dir = PathBuf::from(std::env::var_os("CW_UPDATE_FIXTURE").unwrap());
+        File::create_new(dir.join(item.filename()))
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+        println!("Verified {version} from GitHub Releases ({} bytes), rejected truncated installer and excluded RC from stable updates", bytes.len());
+    }
+
     #[tokio::test]
     #[ignore = "requires the signed NSIS fixture from the Windows build"]
     async fn signed_windows_update() {
         let dir = PathBuf::from(std::env::var_os("CW_UPDATE_FIXTURE").unwrap());
         let metadata = fs::read(dir.join("latest-windows.json")).unwrap();
         let key = fs::read_to_string(dir.join("update.pub")).unwrap();
-        let current = Version::new(0, 0, 0);
-        let item = Manifest::parse(&metadata, &current).unwrap().unwrap();
+        let item = release_fixture(&metadata);
         let version = Version::parse(&item.version).unwrap();
         assert!(Manifest::parse(&metadata, &version).unwrap().is_none());
         let mut invalid: Value = serde_json::from_slice(&metadata).unwrap();
         invalid["platforms"]["windows-x86_64"]["url"] = json!("https://example.invalid/setup.exe");
-        assert!(Manifest::parse(&serde_json::to_vec(&invalid).unwrap(), &current).is_err());
+        let invalid: Manifest = serde_json::from_value(invalid).unwrap();
+        assert!(invalid.validate_asset(&version).is_err());
 
         // Only this test uses loopback. No app, proxy, TUN or installer is started.
         let bytes = fs::read(dir.join(item.filename())).unwrap();

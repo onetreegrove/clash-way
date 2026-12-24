@@ -2,7 +2,7 @@
 param([switch]$Distribute)
 $ErrorActionPreference = 'Stop'
 $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
-if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable update version' }
+if ($version -cnotmatch '^\d+\.\d+\.\d+(-rc\.[1-9]\d*)?$') { throw 'Expected a stable or RC update version' }
 $setup = @(Get-ChildItem 'src-tauri/target/release/bundle/nsis/*-setup.exe')
 if ($setup.Count -ne 1) { throw 'Expected one NSIS installer' }
 $out = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/windows-update").FullName
