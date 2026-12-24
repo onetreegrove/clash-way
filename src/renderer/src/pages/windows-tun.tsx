@@ -12,18 +12,16 @@ import {
   type WindowsTunSettings,
   type TunStack
 } from '@renderer/platform/tun'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 export default function WindowsTun(): React.JSX.Element {
   const { t } = useTranslation()
   const state = useTunState()
   const [managing, setManaging] = useState(false)
-  const [actionError, setActionError] = useState<string>()
-  // A successful change from the tray supersedes any earlier inline failure.
-  useEffect(() => {
-    setActionError(undefined)
-  }, [state?.effectiveEnabled, state?.serviceInstalled])
+  // A newer TUN snapshot carries its own result, including changes made from the tray.
+  const [failure, setFailure] = useState<{ snapshot: typeof state; message: string }>()
+  const actionError = failure?.snapshot === state ? failure.message : undefined
   const [busy, setBusy] = useState(false)
   const authorized = state?.authorizationState === 'authorized'
   const pending = busy || (state && state.transitionPhase !== 'idle')
@@ -31,20 +29,20 @@ export default function WindowsTun(): React.JSX.Element {
   const settings = draft ?? state?.windowsSettings
   const disabled = !!pending || managing
   const repair = async (): Promise<void> => {
-    setActionError(undefined)
+    setFailure(undefined)
     setBusy(true)
     try {
       await repairWindowsTunSettings()
       setDraft(undefined)
     } catch (error) {
-      setActionError(errorMessage(error))
+      setFailure({ snapshot: state, message: errorMessage(error) })
     } finally {
       setBusy(false)
     }
   }
   const save = async (): Promise<void> => {
     if (!draft) return
-    setActionError(undefined)
+    setFailure(undefined)
     setBusy(true)
     try {
       await applyWindowsTunSettings({
@@ -53,29 +51,29 @@ export default function WindowsTun(): React.JSX.Element {
       })
       setDraft(undefined)
     } catch (error) {
-      setActionError(errorMessage(error))
+      setFailure({ snapshot: state, message: errorMessage(error) })
     } finally {
       setBusy(false)
     }
   }
   const manage = async (): Promise<void> => {
-    setActionError(undefined)
+    setFailure(undefined)
     setManaging(true)
     try {
       await manageWindowsTunService(!state?.serviceInstalled || !!state?.serviceOutdated)
     } catch (error) {
-      setActionError(errorMessage(error))
+      setFailure({ snapshot: state, message: errorMessage(error) })
     } finally {
       setManaging(false)
     }
   }
   const change = async (enable: boolean): Promise<void> => {
-    setActionError(undefined)
+    setFailure(undefined)
     setBusy(true)
     try {
       await setTunEnabled(enable)
     } catch (error) {
-      setActionError(errorMessage(error))
+      setFailure({ snapshot: state, message: errorMessage(error) })
     } finally {
       setBusy(false)
     }
