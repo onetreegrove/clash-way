@@ -172,6 +172,54 @@ impl ProfileState {
         Ok(catalog)
     }
 
+    #[cfg(windows)]
+    pub(crate) fn prune_override_links(
+        &self,
+        mut index: Value,
+        catalog: &Value,
+    ) -> Result<(Value, bool), String> {
+        let ids: HashSet<_> = catalog["items"]
+            .as_array()
+            .ok_or("Invalid overrides")?
+            .iter()
+            .filter_map(|item| item["id"].as_str())
+            .collect();
+        let mut changed = false;
+        for profile in index["items"]
+            .as_array_mut()
+            .ok_or("Invalid profile index")?
+        {
+            if let Some(links) = profile.get_mut("override").and_then(Value::as_array_mut) {
+                let count = links.len();
+                links.retain(|link| link.as_str().is_some_and(|id| ids.contains(id)));
+                changed |= count != links.len();
+            }
+        }
+        Ok((index, changed))
+    }
+
+    #[cfg(windows)]
+    pub(super) fn check_override_links(
+        &self,
+        item: &Value,
+        config: &crate::config::ConfigState,
+    ) -> Result<(), String> {
+        if let Some(links) = item["override"]
+            .as_array()
+            .filter(|links| !links.is_empty())
+        {
+            let catalog = config.override_index()?;
+            let items = catalog["items"].as_array().ok_or("Invalid overrides")?;
+            if links
+                .iter()
+                .any(|link| !items.iter().any(|entry| entry["id"] == *link))
+            {
+                return Err("profileChanged".into());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_catalog(&self, catalog: &Value) -> Result<(), String> {
         let items = catalog["items"]
             .as_array()

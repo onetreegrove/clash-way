@@ -13,7 +13,6 @@ import EditInfoModal from '@renderer/components/profiles/edit-info-modal'
 import { useProfileConfig } from '@renderer/hooks/use-profile-config'
 import { ProfileFileInput, readProfileFile } from '@renderer/components/profiles/profile-file-input'
 import { useEffect, useRef, useState } from 'react'
-import { useDraftState } from '@renderer/hooks/use-draft-state'
 import {
   DndContext,
   closestCenter,
@@ -22,7 +21,7 @@ import {
   useSensors,
   DragEndEvent
 } from '@dnd-kit/core'
-import { SortableContext } from '@dnd-kit/sortable'
+import { SortableContext, arrayMove } from '@dnd-kit/sortable'
 import { FaPlus } from 'react-icons/fa6'
 import { useTranslation } from 'react-i18next'
 
@@ -38,7 +37,8 @@ const Profiles: React.FC = () => {
     mutateProfileConfig
   } = useProfileConfig()
   const { current, items } = profileConfig || {}
-  const [sortedItems, setSortedItems] = useDraftState(items, (value) => value ?? [])
+  const sortedItems = items ?? []
+  const sorting = useRef(false)
   const [openInfoImport, setOpenInfoImport] = useState(false)
   const [fileOver, setFileOver] = useState(false)
   const sensors = useSensors(useSensor(PointerSensor))
@@ -47,26 +47,33 @@ const Profiles: React.FC = () => {
 
   const onDragEnd = async (event: DragEndEvent): Promise<void> => {
     const { active, over } = event
-    if (over) {
-      if (active.id !== over.id) {
-        const newOrder = sortedItems.slice()
-        const activeIndex = newOrder.findIndex((item) => item.id === active.id)
-        const overIndex = newOrder.findIndex((item) => item.id === over.id)
-        const [movedItem] = newOrder.splice(activeIndex, 1)
-        newOrder.splice(overIndex, 0, movedItem)
-        setSortedItems(newOrder)
-        await setProfileConfig({ current, items: newOrder })
-      }
+    if (sorting.current || !over || active.id === over.id) return
+    const from = sortedItems.findIndex((item) => item.id === active.id)
+    const to = sortedItems.findIndex((item) => item.id === over.id)
+    if (from < 0 || to < 0) return
+    sorting.current = true
+    try {
+      // Render only committed data. A failed or stale drag cannot mask a refresh.
+      await setProfileConfig({ current, items: arrayMove(sortedItems, from, to) })
+    } catch {
+      // The profile hook reports the error and reloads the persisted order.
+    } finally {
+      sorting.current = false
     }
   }
 
-  const addProfileItemRef = useRef(addProfileItem)
+  const importLocal = async (file: { name: string; content: string }): Promise<void> => {
+    try {
+      await addProfileItem({ name: file.name, type: 'local', file: file.content })
+    } catch {
+      // The profile hook already reported this import error.
+    }
+  }
 
-  const tRef = useRef(t)
+  const importRef = useRef(importLocal)
   useEffect(() => {
-    addProfileItemRef.current = addProfileItem
-    tRef.current = t
-  }, [addProfileItem, t])
+    importRef.current = importLocal
+  })
 
   useEffect(() => {
     const element = pageRef.current
@@ -89,15 +96,10 @@ const Profiles: React.FC = () => {
       event.stopPropagation()
       if (event.dataTransfer?.files.length) {
         const file = event.dataTransfer.files[0]
-        if (file.name.endsWith('.yml') || file.name.endsWith('.yaml')) {
-          try {
-            const { content } = await readProfileFile(file)
-            await addProfileItemRef.current({ name: file.name, type: 'local', file: content })
-          } catch (e) {
-            toast.error(String(e))
-          }
-        } else {
-          toast.warning(tRef.current('profiles.error.unsupportedFileType'))
+        try {
+          await importRef.current(await readProfileFile(file))
+        } catch (e) {
+          toast.error(String(e))
         }
       }
       setFileOver(false)
@@ -116,10 +118,7 @@ const Profiles: React.FC = () => {
 
   return (
     <BasePage ref={pageRef} title={t('profiles.title')}>
-      <ProfileFileInput
-        ref={fileInput}
-        onImport={({ name, content }) => addProfileItem({ name, type: 'local', file: content })}
-      />
+      <ProfileFileInput ref={fileInput} onImport={importLocal} />
       {openInfoImport && (
         <EditInfoModal
           mode="import"
@@ -148,10 +147,9 @@ const Profiles: React.FC = () => {
                   if (key === 'open') {
                     fileInput.current?.click()
                   } else if (key === 'new') {
-                    await addProfileItem({
+                    await importLocal({
                       name: t('profiles.newProfile'),
-                      type: 'local',
-                      file: 'proxies: []\nproxy-groups: []\nrules: []'
+                      content: 'proxies: []\nproxy-groups: []\nrules: []'
                     })
                   } else if (key === 'import') {
                     setOpenInfoImport(true)
@@ -195,6 +193,7 @@ const Profiles: React.FC = () => {
               <ProfileItem
                 key={item.id}
                 isCurrent={item.id === current}
+                isOnly={sortedItems.length === 1}
                 removeProfileItem={removeProfileItem}
                 mutateProfileConfig={mutateProfileConfig}
                 updateProfileItem={updateProfileItem}

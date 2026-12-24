@@ -46,7 +46,8 @@ export interface WindowsTunSettings {
 }
 
 export interface TunState {
-  windowsSettings?: WindowsTunSettings
+  windowsSettings?: WindowsTunSettings | null
+  windowsSettingsDamaged?: boolean
   serviceOutdated?: boolean
   serviceInstalled?: boolean
   desiredEnabled: boolean
@@ -121,6 +122,10 @@ async function invokeTun(command: string, args?: Record<string, unknown>): Promi
 
 export function getTunState(): Promise<TunState> {
   return invokeTun('get_tun_state')
+}
+
+export function repairWindowsTunSettings(): Promise<TunState> {
+  return invokeTun('repair_windows_tun_settings')
 }
 
 export function applyWindowsTunSettings(settings: WindowsTunSettings): Promise<TunState> {

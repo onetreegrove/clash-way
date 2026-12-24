@@ -1,3 +1,5 @@
+import { runMihomoBatch } from '@renderer/platform/mihomo-batch'
+import { showErrorSync } from '@renderer/utils/error-display'
 import BasePage from '@renderer/components/base/base-page'
 import {
   mihomoCloseAllConnections,
@@ -190,36 +192,70 @@ const Connections: React.FC = () => {
     filteredConnectionsRef.current = filteredConnections
   }, [filteredConnections])
 
-  const closeAllConnections = useCallback((): void => {
-    tab === 'active' ? mihomoCloseAllConnections() : trashAllClosedConnection()
-  }, [tab])
+  const [closingBatch, setClosingBatch] = useState(false)
+  const closingIds = useRef(new Set<string>())
+  const batch = useRef<AbortController | null>(null)
+
+  const trashClosed = useCallback((ids: Set<string>) => {
+    const remaining = allConnectionsRef.current.filter((conn) => !ids.has(conn.id))
+    allConnectionsRef.current = remaining
+    cachedConnections = remaining
+    setAllConnections(remaining)
+    setClosedConnections((closed) => closed.filter((conn) => !ids.has(conn.id)))
+  }, [])
 
   const closeConnection = useCallback(
-    (id: string): void => {
-      tab === 'active' ? mihomoCloseConnection(id) : trashClosedConnection(id)
+    async (id: string): Promise<void> => {
+      if (tab !== 'active') {
+        trashClosed(new Set([id]))
+        return
+      }
+      if (batch.current || closingIds.current.has(id)) return
+      closingIds.current.add(id)
+      try {
+        await mihomoCloseConnection(id)
+      } catch (error) {
+        showErrorSync(error, t('connections.closeFailed'))
+      } finally {
+        closingIds.current.delete(id)
+      }
     },
-    [tab]
+    [tab, trashClosed, t]
   )
 
-  function trashAllClosedConnection(): void {
-    setClosedConnections((closedConns) => {
-      const trashIds = new Set(closedConns.map((conn) => conn.id))
-      setAllConnections((allConns) => {
-        const filtered = allConns.filter((conn) => !trashIds.has(conn.id))
-        cachedConnections = filtered
-        return filtered
-      })
-      return []
-    })
-  }
-
-  function trashClosedConnection(id: string): void {
-    setAllConnections((allConns) => {
-      const filtered = allConns.filter((conn) => conn.id !== id)
-      cachedConnections = filtered
-      return filtered
-    })
-    setClosedConnections((closedConns) => closedConns.filter((conn) => conn.id !== id))
+  const closeAllConnections = async (): Promise<void> => {
+    if (tab !== 'active') {
+      trashClosed(new Set(filteredConnections.map((conn) => conn.id)))
+      return
+    }
+    if (batch.current) return
+    const request = new AbortController()
+    batch.current = request
+    setClosingBatch(true)
+    try {
+      if (!filter) {
+        await mihomoCloseAllConnections()
+      } else {
+        // Snapshot the filtered IDs before the live stream changes the visible rows.
+        const ids = filteredConnections
+          .map((conn) => conn.id)
+          .filter((id) => !closingIds.current.has(id))
+        const { failed, firstError } = await runMihomoBatch(
+          ids,
+          8,
+          mihomoCloseConnection,
+          request.signal
+        )
+        if (failed && !request.signal.aborted) {
+          showErrorSync(firstError, t('connections.batchFailed', { failed, total: ids.length }))
+        }
+      }
+    } catch (error) {
+      showErrorSync(error, t('connections.closeFailed'))
+    } finally {
+      batch.current = null
+      setClosingBatch(false)
+    }
   }
 
   const processAppNameQueue = useCallback(async function processQueue() {
@@ -396,6 +432,9 @@ const Connections: React.FC = () => {
     const handler = (info: IMihomoConnectionsInfo | null): void => {
       if (!shouldApplyPausableMihomoPayload(info, isPausedRef.current)) return
       if (info === null) {
+        batch.current?.abort()
+        activeConnectionsRef.current = []
+        allConnectionsRef.current = []
         setConnectionsInfo(undefined)
         setActiveConnections([])
         setClosedConnections([])
@@ -412,15 +451,18 @@ const Connections: React.FC = () => {
       const allConns = Array.from(allConnsMap.values())
 
       const prevConnMap = new Map(activeConnectionsRef.current.map((c) => [c.id, c]))
-      const activeConns = info.connections.map((conn) => {
-        const preConn = prevConnMap.get(conn.id)
-        return {
-          ...conn,
-          isActive: true,
-          downloadSpeed: preConn ? conn.download - preConn.download : 0,
-          uploadSpeed: preConn ? conn.upload - preConn.upload : 0
-        }
-      })
+      const activeConns = info.connections
+        .filter((conn) => conn?.id && conn.metadata)
+        .map((conn) => {
+          const preConn = prevConnMap.get(conn.id)
+          return {
+            ...conn,
+            chains: Array.isArray(conn.chains) ? conn.chains : [],
+            isActive: true,
+            downloadSpeed: preConn ? conn.download - preConn.download : 0,
+            uploadSpeed: preConn ? conn.upload - preConn.upload : 0
+          }
+        })
       // O(n+m) difference using Set instead of O(n²) differenceWith
       const activeIdSet = new Set(activeConns.map((c) => c.id))
       const closedConns = allConns
@@ -545,15 +587,8 @@ const Connections: React.FC = () => {
               isIconOnly
               size="sm"
               variant="light"
-              onPress={() => {
-                if (filter === '') {
-                  closeAllConnections()
-                } else {
-                  filteredConnections.forEach((conn) => {
-                    closeConnection(conn.id)
-                  })
-                }
-              }}
+              isLoading={tab === 'active' && closingBatch}
+              onPress={closeAllConnections}
             >
               {tab === 'active' ? <CgClose className="text-lg" /> : <CgTrash className="text-lg" />}
             </Button>

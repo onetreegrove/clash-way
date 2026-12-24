@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useState, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { IoCheckmark, IoClose, IoAlertSharp, IoInformationSharp, IoCopy } from 'react-icons/io5'
 import i18next from 'i18next'
+import { platform } from '@renderer/utils/init'
+import { errorMessage } from '@renderer/utils/error-message'
 
 type ToastType = 'success' | 'error' | 'warning' | 'info'
 
@@ -24,9 +26,27 @@ const notifyListeners = (): void => {
   listeners.forEach((listener) => listener([...toasts]))
 }
 
-const addToast = (type: ToastType, message: string, title?: string, duration = 1500): void => {
+const addToast = (
+  type: ToastType,
+  message: string,
+  title?: string,
+  duration = 1500,
+  detailed = false
+): void => {
+  if (platform === 'win32' && type === 'error') {
+    message = errorMessage(message)
+    // IPC rejections and background events may describe the same failure.
+    // Only coalesce matching visible errors, so a retry after dismissal is reported.
+    if (
+      toasts.some(
+        (item) =>
+          !item.exiting && item.type === type && item.message === message && item.title === title
+      )
+    )
+      return
+  }
   const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  toasts = [...toasts.slice(-4), { id, type, message, title, duration }]
+  toasts = [...toasts.slice(-4), { id, type, message, title, duration, detailed }]
   notifyListeners()
 }
 
@@ -40,19 +60,13 @@ const removeToast = (id: string): void => {
   notifyListeners()
 }
 
-const addDetailedToast = (type: ToastType, message: string, title?: string): void => {
-  const id = `${Date.now()}-${Math.random().toString(36).slice(2)}`
-  toasts = [...toasts.slice(-4), { id, type, message, title, duration: 8000, detailed: true }]
-  notifyListeners()
-}
-
 export const toast = {
   success: (message: string, title?: string): void => addToast('success', message, title),
   error: (message: string, title?: string): void => addToast('error', message, title, 1800),
   warning: (message: string, title?: string): void => addToast('warning', message, title),
   info: (message: string, title?: string): void => addToast('info', message, title),
   detailedError: (message: string, title?: string): void =>
-    addDetailedToast('error', message, title)
+    addToast('error', message, title, 8000, true)
 }
 
 const ToastItem: React.FC<{
@@ -103,9 +117,13 @@ const ToastItem: React.FC<{
 
   const [copied, setCopied] = useState(false)
   const handleCopy = async (): Promise<void> => {
-    await navigator.clipboard.writeText(data.message)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    try {
+      await navigator.clipboard.writeText(data.message)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      toast.error(i18next.t('errors.copy'))
+    }
   }
 
   if (data.detailed) {
@@ -117,6 +135,7 @@ const ToastItem: React.FC<{
           shadow-xl border border-danger/30
           ${data.exiting ? 'toast-exit' : 'toast-enter'}
         `}
+        role="alert"
         style={{ width: 480 }}
       >
         <div className="flex items-center justify-between overflow-visible">
@@ -177,6 +196,7 @@ const ToastItem: React.FC<{
         backdrop-blur-xl backdrop-saturate-150
         ${data.exiting ? 'toast-exit' : 'toast-enter'}
       `}
+      role={data.type === 'error' ? 'alert' : 'status'}
       style={{ width: 340 }}
     >
       <div

@@ -1,5 +1,9 @@
 import { Avatar, Button, Card, CardBody, Chip } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
+import { useProfileConfig } from '@renderer/hooks/use-profile-config'
+import { runMihomoBatch } from '@renderer/platform/mihomo-batch'
+import { toast } from '@renderer/components/base/toast'
+import { showErrorSync } from '@renderer/utils/error-display'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { mihomoChangeProxy, mihomoCloseAllConnections, mihomoProxyDelay } from '@renderer/utils/ipc'
 import { CgDetailsLess, CgDetailsMore } from 'react-icons/cg'
@@ -7,7 +11,7 @@ import { TbCircleLetterD } from 'react-icons/tb'
 import { FaLocationCrosshairs } from 'react-icons/fa6'
 import { RxLetterCaseCapitalize } from 'react-icons/rx'
 import { MdVisibilityOff, MdDoubleArrow, MdOutlineSpeed } from 'react-icons/md'
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { GroupedVirtuoso, GroupedVirtuosoHandle } from 'react-virtuoso'
 import ProxyItem from '@renderer/components/proxies/proxy-item'
 import { IoIosArrowBack } from 'react-icons/io'
@@ -68,6 +72,12 @@ const useProxyState = (
 }
 
 const Proxies: React.FC = () => {
+  const { profileConfig } = useProfileConfig()
+  const { groups } = useGroups()
+  return <ProxyList key={groups ? 'profile:' + (profileConfig?.current ?? '') : 'offline'} />
+}
+
+const ProxyList: React.FC = () => {
   const { t } = useTranslation()
   const { controledMihomoConfig } = useControledMihomoConfig()
   const { mode = 'rule' } = controledMihomoConfig || {}
@@ -83,16 +93,19 @@ const Proxies: React.FC = () => {
 
   const [cols, setCols] = useState(1)
   const { virtuosoRef, isOpen, setIsOpen } = useProxyState(groups)
-  const [delaying, setDelaying] = useState<Set<string>[]>(() =>
-    Array.from({ length: groups.length }, () => new Set<string>())
-  )
-  const [searchValue, setSearchValue] = useState(Array(groups.length).fill(''))
+  const [delaying, setDelaying] = useState<Map<string, Set<string>>>(new Map())
+  const requests = useRef(new Map<string, Set<string>>())
+  const lifetime = useRef(new AbortController())
+  useLayoutEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    return () => controller.abort()
+  }, [])
 
+  const [locate, setLocate] = useState<string>()
+  const [searchValue, setSearchValue] = useState<string[]>(Array(groups.length).fill(''))
   if (groups.length !== searchValue.length) {
     setSearchValue(Array(groups.length).fill(''))
-  }
-  if (groups.length !== delaying.length) {
-    setDelaying(Array.from({ length: groups.length }, (_, i) => delaying[i] ?? new Set<string>()))
   }
 
   // 代理列表排序
@@ -114,140 +127,121 @@ const Proxies: React.FC = () => {
     return proxies
   }, [])
 
-  const { groupCounts, allProxies } = useMemo(() => {
-    const groupCounts: number[] = []
-    const allProxies: (IMihomoProxy | IMihomoGroup)[][] = []
-
-    groups.forEach((group, index) => {
-      if (isOpen[index]) {
+  // Collapsing a group hides its rows without changing the action targets.
+  const allProxies = useMemo(
+    () =>
+      groups.map((group, index) => {
         const filtered = group.all.filter((proxy) => {
-          if (!proxy) return false
-          if (!includesIgnoreCase(proxy.name, searchValue[index])) {
-            return false
-          }
-          if (appConfig?.hideUnavailableProxies) {
-            const isGroup = 'all' in proxy
-            if (isGroup) {
-              return true
-            }
-            if (!proxy.history || proxy.history.length === 0) {
-              return true
-            }
-            const lastDelay = proxy.history[proxy.history.length - 1].delay
-            if (lastDelay === 0) {
-              return false
-            }
-          }
-          return true
+          if (!proxy || !includesIgnoreCase(proxy.name, searchValue[index] ?? '')) return false
+          return (
+            !appConfig?.hideUnavailableProxies ||
+            'all' in proxy ||
+            proxy.history.at(-1)?.delay !== 0
+          )
         })
-        const sorted = sortProxies(filtered, proxyDisplayOrder)
-        const count = Math.ceil(sorted.length / cols)
-        groupCounts.push(count)
-        allProxies.push(sorted)
+        return sortProxies(filtered, proxyDisplayOrder)
+      }),
+    [groups, proxyDisplayOrder, searchValue, sortProxies, appConfig?.hideUnavailableProxies]
+  )
+
+  const groupCounts = useMemo(
+    () => allProxies.map((items, index) => (isOpen[index] ? Math.ceil(items.length / cols) : 0)),
+    [allProxies, isOpen, cols]
+  )
+
+  const expand = useCallback(
+    (index: number) => {
+      setIsOpen((prev) => (prev[index] ? prev : prev.map((open, i) => open || i === index)))
+    },
+    [setIsOpen]
+  )
+
+  // Wait for Virtuoso to receive the expanded row counts before computing the offset.
+  useEffect(() => {
+    if (locate === undefined) return
+    const frame = requestAnimationFrame(() => {
+      const index = groups.findIndex((group) => group.name === locate)
+      const position =
+        allProxies[index]?.findIndex((proxy) => proxy.name === groups[index].now) ?? -1
+      if (position < 0 || !isOpen[index]) {
+        toast.info(t('proxies.locateUnavailable'))
       } else {
-        groupCounts.push(0)
-        allProxies.push([])
+        const before = groupCounts.slice(0, index).reduce((sum, count) => sum + count, 0)
+        virtuosoRef.current?.scrollToIndex({
+          index: before + Math.floor(position / cols),
+          align: 'start'
+        })
       }
+      setLocate(undefined)
     })
-    return { groupCounts, allProxies }
-  }, [
-    groups,
-    isOpen,
-    proxyDisplayOrder,
-    cols,
-    searchValue,
-    sortProxies,
-    appConfig?.hideUnavailableProxies
-  ])
+    return () => cancelAnimationFrame(frame)
+  }, [locate, groups, allProxies, isOpen, groupCounts, cols, virtuosoRef, t])
 
   const onChangeProxy = useCallback(
     async (group: string, proxy: string): Promise<void> => {
-      await mihomoChangeProxy(group, proxy)
-      if (autoCloseConnection) {
-        await mihomoCloseAllConnections()
+      const { signal } = lifetime.current
+      try {
+        await mihomoChangeProxy(group, proxy)
+      } catch (error) {
+        if (!signal.aborted) showErrorSync(error, t('proxies.changeFailed'))
+        return
       }
-      mutate()
-    },
-    [autoCloseConnection, mutate]
-  )
-
-  const onProxyDelay = useCallback(async (proxy: string, url?: string): Promise<IMihomoDelay> => {
-    return await mihomoProxyDelay(proxy, url)
-  }, [])
-
-  const onGroupDelay = useCallback(
-    async (index: number): Promise<void> => {
-      if (allProxies[index].length === 0) {
-        setIsOpen((prev) => {
-          const newOpen = [...prev]
-          newOpen[index] = true
-          return newOpen
-        })
-      }
-      const proxyNames = allProxies[index].map((p) => p.name)
-      setDelaying((prev) => {
-        const next = [...prev]
-        next[index] = new Set(proxyNames)
-        return next
-      })
-
-      // 限制并发数量
-      const result: Promise<void>[] = []
-      const runningList: Promise<void>[] = []
-      for (const proxy of allProxies[index]) {
-        const promise = Promise.resolve().then(async () => {
-          let res: IMihomoDelay | undefined
-          try {
-            res = await mihomoProxyDelay(proxy.name, groups[index].testUrl)
-          } catch {
-            // ignore
-          }
-          mutate(
-            (current) => {
-              if (!current) return current
-              const group = current[index]
-              if (!group) return current
-              const next = [...current]
-              next[index] = {
-                ...group,
-                all: group.all.map((p) =>
-                  p.name === proxy.name
-                    ? {
-                        ...p,
-                        history: [
-                          ...p.history,
-                          { time: new Date().toISOString(), delay: res?.delay ?? 0 }
-                        ]
-                      }
-                    : p
-                )
-              }
-              return next
-            },
-            { revalidate: false }
-          )
-          setDelaying((prev) => {
-            const set = prev[index]
-            if (!set || !set.has(proxy.name)) return prev
-            const newSet = new Set(set)
-            newSet.delete(proxy.name)
-            const next = [...prev]
-            next[index] = newSet
-            return next
-          })
-        })
-        result.push(promise)
-        const running = promise.then(() => {
-          runningList.splice(runningList.indexOf(running), 1)
-        })
-        runningList.push(running)
-        if (runningList.length >= (delayTestConcurrency || 50)) {
-          await Promise.race(runningList)
+      // The controller emits groups-changed on success, even if closing connections fails.
+      if (autoCloseConnection && !signal.aborted) {
+        try {
+          await mihomoCloseAllConnections()
+        } catch (error) {
+          showErrorSync(error, t('proxies.closeFailed'))
         }
       }
-      await Promise.all(result)
     },
-    [allProxies, groups, delayTestConcurrency, mutate, setIsOpen]
+    [autoCloseConnection, t]
+  )
+
+  const onDelay = useCallback(
+    async (index: number, single?: string): Promise<void> => {
+      const group = groups[index]
+      const pending = requests.current.get(group.name)
+      if (pending && (!single || pending.has(single))) return
+      if (!single) expand(index)
+      const names = single ? [single] : allProxies[index].map((proxy) => proxy.name)
+      if (!names.length) {
+        toast.info(t('proxies.noTargets'))
+        return
+      }
+      const { signal } = lifetime.current
+      const active = requests.current
+      active.set(group.name, new Set([...(pending ?? []), ...names]))
+      setDelaying(new Map(active))
+      try {
+        const { failed, firstError } = await runMihomoBatch(
+          names,
+          delayTestConcurrency || 50,
+          async (name) => {
+            const result = await mihomoProxyDelay(name, group.testUrl)
+            if (!result.delay) throw new Error(result.message || t('proxies.delay.timeout'))
+          },
+          signal
+        )
+        if (signal.aborted) return
+        if (failed) {
+          showErrorSync(firstError, t('proxies.delayFailed', { failed, total: names.length }))
+        }
+        // Read authoritative history. Never append a late result to a group at a reused index.
+        await mutate()
+      } catch (error) {
+        if (!signal.aborted) showErrorSync(error, t('proxies.refreshFailed'))
+      } finally {
+        if (!signal.aborted) {
+          const remaining = new Set(active.get(group.name))
+          names.forEach((name) => remaining.delete(name))
+          if (remaining.size) active.set(group.name, remaining)
+          else active.delete(group.name)
+          setDelaying(new Map(active))
+        }
+      }
+    },
+    [groups, expand, allProxies, delayTestConcurrency, mutate, t]
   )
 
   const calcCols = useCallback((): number => {
@@ -352,25 +346,16 @@ const Proxies: React.FC = () => {
                       size="sm"
                       isIconOnly
                       onPress={() => {
-                        if (!isOpen[index]) {
-                          setIsOpen((prev) => {
-                            const newOpen = [...prev]
-                            newOpen[index] = true
-                            return newOpen
-                          })
+                        expand(index)
+                        if (
+                          searchValue[index] &&
+                          !allProxies[index].some((p) => p.name === groups[index].now)
+                        ) {
+                          setSearchValue((prev) =>
+                            prev.map((value, i) => (i === index ? '' : value))
+                          )
                         }
-                        let i = 0
-                        for (let j = 0; j < index; j++) {
-                          i += groupCounts[j]
-                        }
-                        i += Math.floor(
-                          allProxies[index].findIndex((proxy) => proxy.name === groups[index].now) /
-                            cols
-                        )
-                        virtuosoRef.current?.scrollToIndex({
-                          index: Math.floor(i),
-                          align: 'start'
-                        })
+                        setLocate(groups[index].name)
                       }}
                     >
                       <FaLocationCrosshairs className="text-lg text-foreground-500" />
@@ -378,11 +363,11 @@ const Proxies: React.FC = () => {
                     <Button
                       title={t('proxies.delay.test')}
                       variant="light"
-                      isLoading={(delaying[index]?.size ?? 0) > 0}
+                      isLoading={delaying.has(groups[index].name)}
                       size="sm"
                       isIconOnly
                       onPress={() => {
-                        onGroupDelay(index)
+                        void onDelay(index)
                       }}
                     >
                       <MdOutlineSpeed className="text-lg text-foreground-500" />
@@ -410,9 +395,8 @@ const Proxies: React.FC = () => {
       delaying,
       setIsOpen,
       allProxies,
-      cols,
-      virtuosoRef,
-      onGroupDelay
+      expand,
+      onDelay
     ]
   )
 
@@ -432,23 +416,20 @@ const Proxies: React.FC = () => {
           className={`grid ${proxyCols === 'auto' ? 'sm:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5' : ''} ${groupIndex === groupCounts.length - 1 && innerIndex === groupCounts[groupIndex] - 1 ? 'pb-2' : ''} gap-2 pt-2 mx-2`}
         >
           {Array.from({ length: cols }).map((_, i) => {
-            if (!allProxies[groupIndex][innerIndex * cols + i]) return null
+            const proxy = allProxies[groupIndex][innerIndex * cols + i]
+            if (!proxy) return null
+            const group = groups[groupIndex]
             return (
               <ProxyItem
-                key={allProxies[groupIndex][innerIndex * cols + i].name}
-                mutateProxies={mutate}
-                onProxyDelay={onProxyDelay}
+                key={proxy.name}
+                onProxyDelay={onDelay}
+                groupIndex={groupIndex}
                 onSelect={onChangeProxy}
-                proxy={allProxies[groupIndex][innerIndex * cols + i]}
-                group={groups[groupIndex]}
+                proxy={proxy}
+                group={group}
                 proxyDisplayMode={proxyDisplayMode}
-                selected={
-                  allProxies[groupIndex][innerIndex * cols + i]?.name === groups[groupIndex].now
-                }
-                isGroupTesting={
-                  delaying[groupIndex]?.has(allProxies[groupIndex][innerIndex * cols + i].name) ??
-                  false
-                }
+                selected={proxy.name === group.now}
+                isGroupTesting={delaying.get(group.name)?.has(proxy.name)}
               />
             )
           })}
@@ -465,8 +446,7 @@ const Proxies: React.FC = () => {
       groups,
       proxyDisplayMode,
       delaying,
-      mutate,
-      onProxyDelay,
+      onDelay,
       onChangeProxy
     ]
   )

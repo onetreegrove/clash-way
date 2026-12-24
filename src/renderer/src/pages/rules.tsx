@@ -27,8 +27,11 @@ const Rules: React.FC = () => {
 
   const filteredRules = useMemo(() => {
     if (!rules) return []
-    if (filter === '') return rules.rules
-    return rules.rules.filter((rule) => {
+    const indexed = rules.rules.map((rule, index) =>
+      rule.index == null ? { ...rule, index } : rule
+    )
+    if (filter === '') return indexed
+    return indexed.filter((rule) => {
       return (
         includesIgnoreCase(rule.payload, filter) ||
         includesIgnoreCase(rule.type, filter) ||
@@ -57,17 +60,8 @@ const Rules: React.FC = () => {
       <div className="h-[calc(100vh-136px)] mt-px">
         <Virtuoso
           data={filteredRules}
-          itemContent={(i, rule) => (
-            <RuleItem
-              now={now}
-              index={rule.index ?? i}
-              type={rule.type}
-              payload={rule.payload}
-              proxy={rule.proxy}
-              size={rule.size}
-              extra={rule.extra}
-            />
-          )}
+          computeItemKey={(_, rule) => rule.index}
+          itemContent={(_, rule) => <RuleItem now={now} {...rule} />}
         />
       </div>
     </BasePage>

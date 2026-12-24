@@ -1,13 +1,13 @@
 import { Button, Card, CardBody } from '@heroui/react'
 import { mihomoUnfixedProxy } from '@renderer/utils/ipc'
-import React, { useMemo, useState, useCallback } from 'react'
+import React, { useMemo } from 'react'
 import { FaMapPin } from 'react-icons/fa6'
 import { useTranslation } from 'react-i18next'
-import { KeyedMutator } from 'swr'
+import { showErrorSync } from '@renderer/utils/error-display'
 
 interface Props {
-  mutateProxies: KeyedMutator<IMihomoMixedGroup[]>
-  onProxyDelay: (proxy: string, url?: string) => Promise<IMihomoDelay>
+  groupIndex: number
+  onProxyDelay: (groupIndex: number, name: string) => Promise<void>
   proxyDisplayMode: 'simple' | 'full'
   proxy: IMihomoProxy | IMihomoGroup
   group: IMihomoMixedGroup
@@ -39,9 +39,9 @@ function delayColor(delay: number): 'primary' | 'success' | 'warning' | 'danger'
 const ProxyItemBase: React.FC<Props> = (props) => {
   const { t } = useTranslation()
   const {
-    mutateProxies,
     proxyDisplayMode,
     group,
+    groupIndex,
     proxy,
     selected,
     onSelect,
@@ -56,9 +56,7 @@ const ProxyItemBase: React.FC<Props> = (props) => {
     return -1
   }, [proxy.history])
 
-  const [loading, setLoading] = useState(false)
-
-  const isLoading = loading || isGroupTesting
+  const isLoading = isGroupTesting
 
   const delayText = useMemo(() => {
     if (delay === -1) return t('proxies.delay.test')
@@ -66,13 +64,13 @@ const ProxyItemBase: React.FC<Props> = (props) => {
     return delay.toString()
   }, [delay, t])
 
-  const onDelay = useCallback((): void => {
-    setLoading(true)
-    onProxyDelay(proxy.name, group.testUrl).finally(() => {
-      mutateProxies()
-      setLoading(false)
-    })
-  }, [proxy.name, group.testUrl, onProxyDelay, mutateProxies])
+  const unpin = async (): Promise<void> => {
+    try {
+      await mihomoUnfixedProxy(group.name)
+    } catch (error) {
+      showErrorSync(error, t('proxies.unpinFailed'))
+    }
+  }
 
   const fixed = useMemo(() => group.fixed && group.fixed === proxy.name, [group.fixed, proxy.name])
 
@@ -106,10 +104,7 @@ const ProxyItemBase: React.FC<Props> = (props) => {
                   isIconOnly
                   title={t('proxies.unpin')}
                   color="danger"
-                  onPress={async () => {
-                    await mihomoUnfixedProxy(group.name)
-                    mutateProxies()
-                  }}
+                  onPress={unpin}
                   variant="light"
                   className="h-5 p-0 text-sm"
                 >
@@ -139,7 +134,7 @@ const ProxyItemBase: React.FC<Props> = (props) => {
                 title={proxy.type}
                 isLoading={isLoading}
                 color={delayColor(delay)}
-                onPress={onDelay}
+                onPress={() => void onProxyDelay(groupIndex, proxy.name)}
                 variant="light"
                 className="h-full text-sm ml-auto -mt-0.5 px-2 relative w-min whitespace-nowrap"
               >
@@ -160,10 +155,7 @@ const ProxyItemBase: React.FC<Props> = (props) => {
                   isIconOnly
                   title={t('proxies.unpin')}
                   color="danger"
-                  onPress={async () => {
-                    await mihomoUnfixedProxy(group.name)
-                    mutateProxies()
-                  }}
+                  onPress={unpin}
                   variant="light"
                   className="h-5 p-0 text-sm"
                 >
@@ -175,7 +167,7 @@ const ProxyItemBase: React.FC<Props> = (props) => {
                 title={proxy.type}
                 isLoading={isLoading}
                 color={delayColor(delay)}
-                onPress={onDelay}
+                onPress={() => void onProxyDelay(groupIndex, proxy.name)}
                 variant="light"
                 className="h-full text-sm px-2 relative w-min whitespace-nowrap"
               >
@@ -189,18 +181,7 @@ const ProxyItemBase: React.FC<Props> = (props) => {
   )
 }
 
-const ProxyItem = React.memo(ProxyItemBase, (prevProps, nextProps) => {
-  // 必要时重新渲染
-  return (
-    prevProps.proxy.name === nextProps.proxy.name &&
-    prevProps.proxy.history === nextProps.proxy.history &&
-    prevProps.selected === nextProps.selected &&
-    prevProps.proxyDisplayMode === nextProps.proxyDisplayMode &&
-    prevProps.group.fixed === nextProps.group.fixed &&
-    prevProps.isGroupTesting === nextProps.isGroupTesting
-  )
-})
-
+const ProxyItem = React.memo(ProxyItemBase)
 ProxyItem.displayName = 'ProxyItem'
 
 export default ProxyItem

@@ -1,3 +1,4 @@
+import { errorMessage } from '@renderer/utils/error-message'
 import { Modal, ModalContent, ModalHeader, ModalBody, ModalFooter, Button } from '@heroui/react'
 import React, { useEffect, useState } from 'react'
 import { getProfileStr, setProfileStr } from '@renderer/utils/ipc'
@@ -12,15 +13,27 @@ interface Props {
 
 const EditFileModal: React.FC<Props> = (props) => {
   const { id, onClose } = props
+  const [original, setOriginal] = useState<string>()
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const [currData, setCurrData] = useState('')
   const navigate = useNavigate()
   const { t } = useTranslation()
 
   useEffect(() => {
-    const loadContent = async (): Promise<void> => {
-      setCurrData(await getProfileStr(id))
+    let active = true
+    void getProfileStr(id)
+      .then((content) => {
+        if (!active) return
+        setOriginal(content)
+        setCurrData(content)
+      })
+      .catch((e) => {
+        if (active) setError(errorMessage(e))
+      })
+    return () => {
+      active = false
     }
-    loadContent()
   }, [id])
 
   return (
@@ -30,7 +43,9 @@ const EditFileModal: React.FC<Props> = (props) => {
       size="5xl"
       hideCloseButton
       isOpen={true}
-      onOpenChange={onClose}
+      onOpenChange={() => {
+        if (!saving) onClose()
+      }}
       scrollBehavior="inside"
     >
       <ModalContent className="h-full w-[calc(100%-100px)]">
@@ -55,18 +70,41 @@ const EditFileModal: React.FC<Props> = (props) => {
           </div>
         </ModalHeader>
         <ModalBody className="h-full">
-          <BaseEditor language="yaml" value={currData} onChange={(value) => setCurrData(value)} />
+          {error && (
+            <p role="alert" className="break-words text-danger">
+              {error}
+            </p>
+          )}
+          {original !== undefined && (
+            <BaseEditor
+              language="yaml"
+              readOnly={saving}
+              value={currData}
+              onChange={(value) => setCurrData(value)}
+            />
+          )}
         </ModalBody>
         <ModalFooter className="pt-0">
-          <Button size="sm" variant="light" onPress={onClose}>
+          <Button size="sm" variant="light" isDisabled={saving} onPress={onClose}>
             {t('common.cancel')}
           </Button>
           <Button
             size="sm"
             color="primary"
+            isLoading={saving}
+            isDisabled={original === undefined || saving}
             onPress={async () => {
-              await setProfileStr(id, currData)
-              onClose()
+              if (original === undefined || saving) return
+              setSaving(true)
+              setError('')
+              try {
+                await setProfileStr(id, currData, original)
+                onClose()
+              } catch (e) {
+                setError(String(e) === 'profileChanged' ? t('profiles.changed') : errorMessage(e))
+              } finally {
+                setSaving(false)
+              }
             }}
           >
             {t('common.confirm')}

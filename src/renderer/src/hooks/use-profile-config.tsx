@@ -24,8 +24,8 @@ interface ProfileConfigContextType {
   setProfileConfig: (config: IProfileConfig) => Promise<void>
   mutateProfileConfig: () => void
   addProfileItem: (item: Partial<IProfileItem>) => Promise<void>
-  updateProfileItem: (item: IProfileItem) => Promise<void>
-  removeProfileItem: (id: string) => Promise<void>
+  updateProfileItem: (item: IProfileItem, expected: IProfileItem) => Promise<void>
+  removeProfileItem: (id: string, confirmLast: boolean) => Promise<void>
   changeCurrentProfile: (id: string) => Promise<void>
 }
 
@@ -53,7 +53,7 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
         try {
           await action()
         } catch (e) {
-          await showError(e, t(errorKey))
+          await showError(String(e) === 'profileChanged' ? t('profiles.changed') : e, t(errorKey))
           throw e
         } finally {
           mutate()
@@ -68,9 +68,9 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
   const setProfileConfig = useCallback(
     (cfg: IProfileConfig) =>
       withErrorHandling(async () => {
-        await set(cfg)
+        await mutate(await set(cfg), false)
       }, 'common.error.saveProfileConfigFailed')(),
-    [withErrorHandling]
+    [mutate, withErrorHandling]
   )
 
   const addProfileItem = useCallback(
@@ -82,17 +82,17 @@ const ProfileConfigContextWrapper: React.FC<{ children: ReactNode }> = ({ childr
   )
 
   const removeProfileItem = useCallback(
-    (id: string) =>
+    (id: string, confirmLast: boolean) =>
       withErrorHandling(async () => {
-        await remove(id)
+        await remove(id, confirmLast)
       }, 'common.error.deleteProfileFailed')(),
     [withErrorHandling]
   )
 
   const updateProfileItem = useCallback(
-    (item: IProfileItem) =>
+    (item: IProfileItem, expected: IProfileItem) =>
       withErrorHandling(async () => {
-        await update(item)
+        await update(item, expected)
       }, 'common.error.updateProfileFailed')(),
     [withErrorHandling]
   )

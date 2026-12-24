@@ -27,9 +27,22 @@ struct Archive {
     profiles: BTreeMap<String, String>,
 }
 
+fn redirected(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        // Directory junctions can redirect a cleanup outside the application directory.
+        fs::symlink_metadata(path)
+            .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
+    }
+    #[cfg(not(windows))]
+    path.is_symlink()
+}
+
 fn read_optional(root: &Path, name: &str) -> Result<Option<String>, String> {
     let path = root.join(name);
-    if path.parent().is_some_and(|p| p.is_symlink()) || path.is_symlink() {
+    if path.parent().is_some_and(redirected) || redirected(&path) {
         return Err("Symbolic links cannot be backed up or restored".into());
     }
     match fs::symlink_metadata(&path) {
@@ -139,7 +152,9 @@ impl Archive {
             let text = self.profiles.remove(id).ok_or("Missing profile file")?;
             let content = serialize_profile_yaml(parse_profile_yaml(&text, id)?, id)?;
             changes.insert(format!("profiles/{id}.yaml"), Some(content));
-            changes.insert(format!("rules/{id}.yaml"), None);
+            if !cfg!(windows) || !id.eq_ignore_ascii_case("default") {
+                changes.insert(format!("rules/{id}.yaml"), None);
+            }
         }
         changes.insert("rules/default.yaml".into(), None);
         changes.insert("overrides/base.yaml".into(), self.base);
@@ -171,7 +186,7 @@ fn apply(root: &Path, changes: &Changes) -> Result<(), String> {
             validate_profile_id(id)?;
         }
         let path = root.join(name);
-        if path.is_symlink() || path.parent().is_some_and(|p| p.is_symlink()) {
+        if redirected(&path) || path.parent().is_some_and(redirected) {
             return Err("Invalid restore destination".into());
         }
         match text {
@@ -198,7 +213,52 @@ pub(crate) fn recover(root: &Path) -> Result<(), String> {
     fs::remove_file(path).map_err(|e| e.to_string())
 }
 
-fn publish(root: &Path, changes: &Changes) -> Result<(), String> {
+// Only a full restore owns the old index. Ordinary profile edits use publish()
+// too and must never remove files omitted from their partial change sets.
+#[cfg(windows)]
+fn include_replaced_profiles(root: &Path, changes: &mut Changes) -> Result<(), String> {
+    let Some(text) = read_optional(root, "profiles/index.yaml")? else {
+        return Ok(());
+    };
+    // A backup must still be usable to repair a corrupt index. Without a
+    // trustworthy list of managed files, leave unrecognized files untouched.
+    let Ok(index) = serde_yaml::from_str::<Value>(&text) else {
+        return Ok(());
+    };
+    if validate_profile_index(&index).is_err() {
+        return Ok(());
+    }
+    let mut planned: HashSet<_> = changes
+        .keys()
+        .map(|path| path.to_ascii_lowercase())
+        .collect();
+    for item in index["items"].as_array().ok_or("Invalid index")? {
+        let id = item["id"].as_str().ok_or("Missing ID")?;
+        if id.eq_ignore_ascii_case("index") {
+            continue;
+        }
+        for dir in ["profiles", "rules"] {
+            let path = format!("{dir}/{id}.yaml");
+            if planned.insert(path.to_ascii_lowercase()) {
+                changes.insert(path, None);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn publish_restore(root: &Path, changes: Changes) -> Result<(), String> {
+    #[cfg(windows)]
+    let changes = {
+        recover(root)?;
+        let mut changes = changes;
+        include_replaced_profiles(root, &mut changes)?;
+        changes
+    };
+    publish(root, &changes)
+}
+
+pub(crate) fn publish(root: &Path, changes: &Changes) -> Result<(), String> {
     publish_with(root, changes, apply)
 }
 
@@ -357,7 +417,12 @@ pub async fn transfer_backup(
         let Some(file) = dialog().set_file_name("clash-way.age").save_file().await else {
             return Ok(None);
         };
-        if file.path().extension().is_none_or(|ext| ext != "age") || file.path().is_symlink() {
+        if file
+            .path()
+            .extension()
+            .is_none_or(|ext| ext != "age" && !(cfg!(windows) && ext.eq_ignore_ascii_case("age")))
+            || file.path().is_symlink()
+        {
             return Err("Choose an .age file".into());
         }
         atomic_write(file.path(), &bytes)?;
@@ -398,7 +463,7 @@ pub async fn transfer_backup(
         }
         let staged = core.stage_runtime_config(runtime).await?;
         core.discard_staged_runtime_config(&staged);
-        config.commit_restore(|| publish(&state.root, &changes))?;
+        config.commit_restore(|| publish_restore(&state.root, changes))?;
         crate::desktop::quit_app(app.clone());
     }
     Ok(Some(String::new()))
@@ -443,6 +508,51 @@ mod tests {
         data.profiles.insert("p".into(), "[".into());
         assert!(data.stage().is_err());
     }
+    #[cfg(windows)]
+    #[test]
+    fn windows_restore_removes_only_replaced_profiles_and_rolls_back_deletions() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let old = json!({"items":[{"id":"Old","type":"remote"},{"id":"P","type":"local"}],"current":"Old"});
+        let before = serde_yaml::to_string(&old).unwrap();
+        atomic_write(&root.join("profiles/index.yaml"), before.as_bytes()).unwrap();
+        for path in [
+            "profiles/Old.yaml",
+            "rules/Old.yaml",
+            "profiles/P.yaml",
+            "profiles/notes.yaml",
+            "rules/notes.yaml",
+        ] {
+            atomic_write(&root.join(path), b"original").unwrap();
+        }
+        let (mut planned, _) = sample().stage().unwrap();
+        include_replaced_profiles(root, &mut planned).unwrap();
+        assert!(!planned.contains_key("profiles/P.yaml"));
+        assert!(publish_with(root, &planned, |root, changes| {
+            apply(root, changes)?;
+            assert!(!root.join("profiles/Old.yaml").exists());
+            assert!(!root.join("rules/Old.yaml").exists());
+            Err("interrupted restore".into())
+        })
+        .is_err());
+        for path in ["profiles/Old.yaml", "rules/Old.yaml", "profiles/P.yaml"] {
+            assert_eq!(fs::read(root.join(path)).unwrap(), b"original");
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("profiles/index.yaml")).unwrap(),
+            before
+        );
+        let (changes, _) = sample().stage().unwrap();
+        publish_restore(root, changes).unwrap();
+        assert!(!root.join("profiles/Old.yaml").exists());
+        assert!(!root.join("rules/Old.yaml").exists());
+        assert!(root.join("profiles/p.yaml").exists());
+        for path in ["profiles/notes.yaml", "rules/notes.yaml"] {
+            assert_eq!(fs::read(root.join(path)).unwrap(), b"original");
+        }
+        assert!(!root.join(JOURNAL).exists());
+    }
+
     #[test]
     fn publish_rolls_back_an_interrupted_write() {
         let dir = tempfile::tempdir().unwrap();

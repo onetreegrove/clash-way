@@ -9,6 +9,7 @@ import { platform } from '@renderer/utils/init'
 import { saveSystemProxySettings } from '@renderer/platform/system-proxy'
 import { useSystemProxyState } from '@renderer/hooks/use-system-proxy-state'
 import {
+  uniqueWindowsBypass,
   reconcileSystemProxyForm,
   systemProxyFormValues
 } from '@renderer/platform/system-proxy-form'
@@ -115,7 +116,11 @@ const Sysproxy: React.FC = () => {
     try {
       setSaving(true)
       const committed = await saveSystemProxySettings(values)
-      originSetValues({ ...values, enable: committed.enabled })
+      originSetValues({
+        ...values,
+        enable: committed.enabled,
+        bypass: platform === 'win32' ? uniqueWindowsBypass(values.bypass) : values.bypass
+      })
       changedRef.current = false
       setChanged(false)
     } catch (e) {
@@ -199,7 +204,11 @@ const Sysproxy: React.FC = () => {
               <Button
                 size="sm"
                 onPress={() => {
-                  setValues({ ...values, bypass: defaultBypass.concat(values.bypass) })
+                  const combined = defaultBypass.concat(values.bypass)
+                  setValues({
+                    ...values,
+                    bypass: platform === 'win32' ? uniqueWindowsBypass(combined) : combined
+                  })
                 }}
               >
                 {t('sysproxy.bypass.addDefault')}

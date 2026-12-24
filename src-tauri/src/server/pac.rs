@@ -130,6 +130,8 @@ pub(crate) fn validate_pac_script(script: &str) -> Result<(), String> {
     }
     let code = pac_code_tokens(script);
     if has_pac_function_declaration(&code) {
+        #[cfg(windows)]
+        validate_windows_syntax(script)?;
         Ok(())
     } else {
         Err(
@@ -137,6 +139,27 @@ pub(crate) fn validate_pac_script(script: &str) -> Result<(), String> {
                 .into(),
         )
     }
+}
+
+#[cfg(windows)]
+fn validate_windows_syntax(script: &str) -> Result<(), String> {
+    // Function compiles its argument as a body. Never invoke the resulting
+    // function or evaluate user-provided PAC source as a script.
+    let runtime = rquickjs::Runtime::new().map_err(|e| e.to_string())?;
+    runtime.set_memory_limit(16 * 1024 * 1024);
+    runtime.set_max_stack_size(256 * 1024);
+    let context = rquickjs::Context::full(&runtime).map_err(|e| e.to_string())?;
+    let rendered = script.replace("%mixed-port%", "7890");
+    context.with(|ctx| {
+        let compile: rquickjs::Function = ctx
+            .globals()
+            .get("Function")
+            .map_err(|e: rquickjs::Error| e.to_string())?;
+        compile
+            .call::<_, rquickjs::Function>((rendered,))
+            .map(|_| ())
+            .map_err(|_| "Invalid JavaScript syntax in PAC script".to_string())
+    })
 }
 
 #[derive(Clone, Copy)]

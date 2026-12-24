@@ -1,6 +1,6 @@
 import { Card, CardBody, Chip, Switch } from '@heroui/react'
-import React from 'react'
-import { useDraftState } from '@renderer/hooks/use-draft-state'
+import React, { useId, useState } from 'react'
+import { showErrorSync } from '@renderer/utils/error-display'
 import { mihomoRulesDisable } from '@renderer/utils/ipc'
 import { useTranslation } from 'react-i18next'
 
@@ -12,17 +12,20 @@ interface RuleItemProps extends IMihomoRulesDetail {
 const RuleItem: React.FC<RuleItemProps> = (props) => {
   const { t } = useTranslation()
   const { type, payload, proxy, index: listIndex, extra } = props
-  const ruleIndex = props.index ?? listIndex
+  const ruleLabel = useId()
+  const [pending, setPending] = useState(false)
+  const isEnabled = !extra?.disabled
 
-  const [isEnabled, setIsEnabled] = useDraftState(extra?.disabled, (disabled) => !disabled)
-
-  const handleToggle = async (v: boolean): Promise<void> => {
-    setIsEnabled(v)
+  const handleToggle = async (enabled: boolean): Promise<void> => {
+    if (pending) return
+    setPending(true)
     try {
-      await mihomoRulesDisable({ [ruleIndex]: !v })
+      // rules-changed refreshes the authoritative state after a successful write.
+      await mihomoRulesDisable({ [listIndex]: !enabled })
     } catch (error) {
-      console.error('Failed to toggle rule:', error)
-      setIsEnabled(!v)
+      showErrorSync(error, t('rules.toggleFailed'))
+    } finally {
+      setPending(false)
     }
   }
 
@@ -44,7 +47,7 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
             {/* 左侧：规则信息 */}
             <div className="flex-1 min-w-0 flex items-center gap-3">
               {/* 规则内容 */}
-              <div className="flex-1 min-w-0">
+              <div id={ruleLabel} className="flex-1 min-w-0">
                 <div title={payload} className="text-sm font-medium truncate mb-1.5">
                   {payload}
                 </div>
@@ -79,8 +82,9 @@ const RuleItem: React.FC<RuleItemProps> = (props) => {
                     <Switch
                       size="sm"
                       isSelected={isEnabled}
+                      isDisabled={pending}
                       onValueChange={handleToggle}
-                      aria-label="Toggle rule"
+                      aria-labelledby={ruleLabel}
                     />
                   </>
                 )

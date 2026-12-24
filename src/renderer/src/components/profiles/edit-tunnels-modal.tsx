@@ -188,6 +188,7 @@ const toYamlTunnel = (tunnel: TunnelItem): Record<string, unknown> => {
 const EditTunnelsModal: React.FC<Props> = (props) => {
   const { id, onClose } = props
   const { t } = useTranslation()
+  const [original, setOriginal] = useState('')
   const [profile, setProfile] = useState<ProfileYaml>({})
   const [tunnels, setTunnels] = useState<TunnelItem[]>([])
   const [proxyNames, setProxyNames] = useState<string[]>(builtInProxies)
@@ -212,6 +213,7 @@ const EditTunnelsModal: React.FC<Props> = (props) => {
       setIsLoading(true)
       try {
         const content = await getProfileStr(id)
+        setOriginal(content)
         const parsed = yaml.load(content)
         const nextProfile = parsed && typeof parsed === 'object' ? (parsed as ProfileYaml) : {}
         setProfile(nextProfile)
@@ -290,7 +292,7 @@ const EditTunnelsModal: React.FC<Props> = (props) => {
         delete nextProfile.tunnels
       }
 
-      await setProfileStr(id, yaml.dump(nextProfile))
+      await setProfileStr(id, yaml.dump(nextProfile), original)
       onClose()
     } catch (e) {
       toast.error(

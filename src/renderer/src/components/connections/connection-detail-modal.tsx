@@ -169,7 +169,7 @@ const ConnectionDetailModal: React.FC<Props> = (props) => {
           <CopyableSettingItem
             title={t('connections.detail.connectionType')}
             value={[connection.metadata.type, connection.metadata.network]}
-            displayName={`${connection.metadata.type}(${connection.metadata.network})`}
+            displayName={`${connection.metadata.type || '—'}(${connection.metadata.network || '—'})`}
             prefix={['IN-TYPE', 'NETWORK']}
           />
           {connection.metadata.host && (

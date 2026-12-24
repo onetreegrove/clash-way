@@ -54,7 +54,10 @@ const ProfileCard: React.FC<Props> = (props) => {
   }
 
   const extra = info?.extra
-  const usage = (extra?.upload ?? 0) + (extra?.download ?? 0)
+  const usage =
+    extra?.upload === undefined && extra?.download === undefined
+      ? undefined
+      : (extra?.upload ?? 0) + (extra?.download ?? 0)
   const total = extra?.total ?? 0
 
   if (iconOnly) {
@@ -134,7 +137,10 @@ const ProfileCard: React.FC<Props> = (props) => {
               <div
                 className={`mt-2 flex justify-between ${match ? 'text-primary-foreground' : 'text-foreground'} `}
               >
-                <small>{`${calcTraffic(usage)}/${calcTraffic(total)}`}</small>
+                <small>
+                  {usage === undefined ? '—' : calcTraffic(usage)} /{' '}
+                  {total > 0 ? calcTraffic(total) : '—'}
+                </small>
                 {profileDisplayDate === 'expire' ? (
                   <Button
                     size="sm"
@@ -144,9 +150,11 @@ const ProfileCard: React.FC<Props> = (props) => {
                       await patchAppConfig({ profileDisplayDate: 'update' })
                     }}
                   >
-                    {extra.expire
-                      ? dayjs.unix(extra.expire).format('YYYY-MM-DD')
-                      : t('sider.cards.neverExpire')}
+                    {extra.expire === undefined
+                      ? '—'
+                      : extra.expire
+                        ? dayjs.unix(extra.expire).format('YYYY-MM-DD')
+                        : t('sider.cards.neverExpire')}
                   </Button>
                 ) : (
                   <Button
@@ -191,7 +199,7 @@ const ProfileCard: React.FC<Props> = (props) => {
                 </Chip>
               </div>
             )}
-            {extra && (
+            {extra && total > 0 && usage !== undefined && (
               <Progress
                 className="w-full"
                 aria-label={t('sider.cards.trafficUsage')}

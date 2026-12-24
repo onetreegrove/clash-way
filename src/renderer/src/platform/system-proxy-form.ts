@@ -32,3 +32,15 @@ export function reconcileSystemProxyForm(
   if (dirty) return current
   return systemProxyFormValues(config, defaultBypass, defaultPacScript)
 }
+
+export function uniqueWindowsBypass(entries: string[]): string[] {
+  const seen = new Set<string>()
+  return entries
+    .map((entry) => entry.trim())
+    .filter((entry) => {
+      const key = entry.toLowerCase()
+      if (!key || seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+}

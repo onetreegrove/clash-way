@@ -1,3 +1,4 @@
+import { errorMessage } from '@renderer/utils/error-message'
 import { Button, Input, Switch, Textarea } from '@heroui/react'
 import BasePage from '@renderer/components/base/base-page'
 import SettingCard from '@renderer/components/base/base-setting-card'
@@ -6,26 +7,44 @@ import { useTunState } from '@renderer/hooks/use-tun-state'
 import {
   applyWindowsTunSettings,
   manageWindowsTunService,
+  repairWindowsTunSettings,
   setTunEnabled,
   type WindowsTunSettings,
   type TunStack
 } from '@renderer/platform/tun'
-import { showErrorSync } from '@renderer/utils/error-display'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 export default function WindowsTun(): React.JSX.Element {
   const { t } = useTranslation()
   const state = useTunState()
   const [managing, setManaging] = useState(false)
+  const [actionError, setActionError] = useState<string>()
+  // A successful change from the tray supersedes any earlier inline failure.
+  useEffect(() => {
+    setActionError(undefined)
+  }, [state?.effectiveEnabled, state?.serviceInstalled])
   const [busy, setBusy] = useState(false)
   const authorized = state?.authorizationState === 'authorized'
   const pending = busy || (state && state.transitionPhase !== 'idle')
   const [draft, setDraft] = useState<WindowsTunSettings>()
   const settings = draft ?? state?.windowsSettings
   const disabled = !!pending || managing
+  const repair = async (): Promise<void> => {
+    setActionError(undefined)
+    setBusy(true)
+    try {
+      await repairWindowsTunSettings()
+      setDraft(undefined)
+    } catch (error) {
+      setActionError(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
   const save = async (): Promise<void> => {
     if (!draft) return
+    setActionError(undefined)
     setBusy(true)
     try {
       await applyWindowsTunSettings({
@@ -34,27 +53,29 @@ export default function WindowsTun(): React.JSX.Element {
       })
       setDraft(undefined)
     } catch (error) {
-      showErrorSync(error, t('common.error.updateCoreConfigFailed'))
+      setActionError(errorMessage(error))
     } finally {
       setBusy(false)
     }
   }
   const manage = async (): Promise<void> => {
+    setActionError(undefined)
     setManaging(true)
     try {
       await manageWindowsTunService(!state?.serviceInstalled || !!state?.serviceOutdated)
     } catch (error) {
-      showErrorSync(error, t('tun.windows.service'))
+      setActionError(errorMessage(error))
     } finally {
       setManaging(false)
     }
   }
   const change = async (enable: boolean): Promise<void> => {
+    setActionError(undefined)
     setBusy(true)
     try {
       await setTunEnabled(enable)
     } catch (error) {
-      showErrorSync(error, t('common.error.updateCoreConfigFailed'))
+      setActionError(errorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -67,7 +88,9 @@ export default function WindowsTun(): React.JSX.Element {
           <Switch
             aria-label="Windows TUN"
             isSelected={state?.desiredEnabled ?? false}
-            isDisabled={!authorized || !!pending || managing}
+            isDisabled={
+              disabled || (!state?.desiredEnabled && (!authorized || !state?.windowsSettings))
+            }
             onValueChange={change}
           />
         </SettingItem>
@@ -89,9 +112,9 @@ export default function WindowsTun(): React.JSX.Element {
         </SettingItem>
         <div className="space-y-2 text-sm text-default-600">
           {state?.serviceInstalled && !state.serviceOutdated && <p>{t('tun.windows.ready')}</p>}
-          {state?.lastError && (
+          {(actionError || state?.lastError) && (
             <p role="alert" className="text-danger">
-              {state.lastError.message}
+              {actionError || errorMessage(state?.lastError?.message ?? '')}
             </p>
           )}
           {state?.desiredEnabled && !state.effectiveEnabled && !pending && (
@@ -103,7 +126,17 @@ export default function WindowsTun(): React.JSX.Element {
           <p>{t('tun.windows.session')}</p>
         </div>
       </SettingCard>
-      {settings && (
+      {state?.windowsSettingsDamaged && (
+        <SettingCard title={t('tun.windows.advanced')}>
+          <p className="text-warning text-sm mb-3" role="alert">
+            {t('tun.windows.damaged')}
+          </p>
+          <Button size="sm" color="primary" isDisabled={disabled} isLoading={busy} onPress={repair}>
+            {t('tun.windows.repair')}
+          </Button>
+        </SettingCard>
+      )}
+      {state?.windowsSettings && settings && (
         <SettingCard title={t('tun.windows.advanced')}>
           <SettingItem title={t('tun.stack.title')} divider>
             <select

@@ -13,7 +13,6 @@ import {
   DropdownMenu,
   DropdownItem
 } from '@heroui/react'
-import { toast } from '@renderer/components/base/toast'
 import React, { useRef, useState } from 'react'
 import { useOverrideConfig } from '@renderer/hooks/use-override-config'
 import { ProfileFileInput } from './profile-file-input'
@@ -22,12 +21,13 @@ import { FaPlus } from 'react-icons/fa6'
 import { useTranslation } from 'react-i18next'
 import SettingItem from '../base/base-setting-item'
 import { nextUpdate } from '@renderer/platform/profile-scheduler'
+import { platform } from '@renderer/utils/init'
 import { overridesAvailable } from '@renderer/platform/features'
 
 interface Props {
   item: IProfileItem
   mode?: 'edit' | 'import'
-  updateProfileItem?: (item: IProfileItem) => Promise<void>
+  updateProfileItem?: (item: IProfileItem, expected: IProfileItem) => Promise<void>
   addProfileItem?: (item: Partial<IProfileItem>) => Promise<void>
   onClose: () => void
 }
@@ -35,6 +35,7 @@ const EditInfoModal: React.FC<Props> = (props) => {
   const { item, mode = 'edit', updateProfileItem, addProfileItem, onClose } = props
   const { overrideConfig } = useOverrideConfig()
   const { items: overrideItems = [] } = overrideConfig || {}
+  const [original] = useState(item)
   const [values, setValues] = useState({
     ...item
   })
@@ -56,13 +57,14 @@ const EditInfoModal: React.FC<Props> = (props) => {
     try {
       const updatedItem = {
         ...values,
-        override: !overridesAvailable
-          ? values.override
-          : values.override?.filter(
-              (i) =>
-                overrideItems.find((t) => t.id === i) &&
-                !overrideItems.find((t) => t.id === i)?.global
-            )
+        override:
+          !overridesAvailable || !overrideConfig
+            ? values.override
+            : values.override?.filter(
+                (i) =>
+                  overrideItems.find((t) => t.id === i) &&
+                  !overrideItems.find((t) => t.id === i)?.global
+              )
       }
       if (isImportMode) {
         if (!addProfileItem) throw new Error('Missing profile import handler')
@@ -78,11 +80,11 @@ const EditInfoModal: React.FC<Props> = (props) => {
         )
       } else {
         if (!updateProfileItem) throw new Error('Missing profile update handler')
-        await updateProfileItem(updatedItem)
+        await updateProfileItem(updatedItem, original)
       }
       onClose()
-    } catch (e) {
-      toast.error(String(e))
+    } catch {
+      // The profile hook reports the failure. Keep the unsaved draft open.
     } finally {
       setSaving(false)
     }
@@ -154,9 +156,23 @@ const EditInfoModal: React.FC<Props> = (props) => {
                   aria-label={t('profiles.editInfo.url')}
                   value={values.url ?? ''}
                   placeholder={t('profiles.input.placeholder')}
-                  onValueChange={(url) => setValues({ ...values, url })}
+                  onValueChange={(url) => {
+                    let authToken = values.authToken
+                    if (platform === 'win32' && authToken && values.url) {
+                      // Never forward a stored credential to a replacement provider.
+                      try {
+                        if (new URL(url).origin !== new URL(values.url).origin) authToken = ''
+                      } catch {
+                        authToken = ''
+                      }
+                    }
+                    setValues({ ...values, url, authToken })
+                  }}
                 />
               </SettingItem>
+              {platform === 'win32' && !isImportMode && !values.substore && (
+                <p className="text-xs text-default-500">{t('profiles.editInfo.refreshHint')}</p>
+              )}
               {!values.substore && (
                 <>
                   <SettingItem title={t('profiles.editInfo.authToken')}>

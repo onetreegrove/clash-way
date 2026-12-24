@@ -127,7 +127,7 @@ const ConnectionItemComponent: React.FC<Props> = ({
                   radius="sm"
                   variant="dot"
                 >
-                  {info.metadata.type}({info.metadata.network.toUpperCase()})
+                  {info.metadata.type || '—'}({info.metadata.network?.toUpperCase() || '—'})
                 </Chip>
                 <Chip
                   className="flag-emoji whitespace-nowrap overflow-hidden"

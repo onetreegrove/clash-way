@@ -514,6 +514,36 @@ impl ConfigState {
         self.store.get(ConfigKind::ProfileIndex)
     }
 
+    // Caller owns the profile lifecycle lock. Keep the two files behind the
+    // same store lock and reuse the backup journal for crash-safe publication.
+    #[cfg(windows)]
+    pub(crate) fn publish_profile_pair(
+        &self,
+        index: &Value,
+        companion: String,
+        contents: String,
+    ) -> Result<(), String> {
+        if companion.eq_ignore_ascii_case(ConfigKind::ProfileIndex.relative_path()) {
+            return Err("Reserved profile name".into());
+        }
+        let _store = self.store.lock()?;
+        for kind in [ConfigKind::ProfileIndex, ConfigKind::OverrideIndex] {
+            if matches!(kind, ConfigKind::OverrideIndex) && companion != kind.relative_path() {
+                continue;
+            }
+            self.store.validate_existing_for_set(kind)?;
+            self.store.ensure_missing_config_can_be_initialized(kind)?;
+        }
+        let yaml = serde_yaml::to_string(index).map_err(|e| e.to_string())?;
+        crate::profiles::backup::publish(
+            &self.store.root,
+            &std::collections::BTreeMap::from([
+                ("profiles/index.yaml".to_string(), Some(yaml)),
+                (companion, Some(contents)),
+            ]),
+        )
+    }
+
     pub(crate) fn set_profile_index(&self, config: Value) -> Result<Value, String> {
         self.store.set(ConfigKind::ProfileIndex, config)
     }
@@ -547,6 +577,10 @@ pub fn patch_app_config(
     state: State<'_, ConfigState>,
     patch: Value,
 ) -> Result<Value, String> {
+    #[cfg(windows)]
+    if patch.get("sysProxy").is_some() {
+        return Err("Save system proxy settings through the proxy settings page.".into());
+    }
     let config = state.patch_app_config_value(patch)?;
     app.emit("config://app-changed", config.clone())
         .map_err(|error| format!("failed to emit app configuration change: {error}"))?;
@@ -565,6 +599,10 @@ pub fn patch_controled_mihomo_config(
     patch: Value,
 ) -> Result<Value, String> {
     reject_public_mihomo_secret(&patch)?;
+    #[cfg(windows)]
+    if patch.get("mixed-port").is_some() {
+        return Err("Change the mixed port through the core settings page.".into());
+    }
     let (config, _) = state.patch_controlled_mihomo_config(patch)?;
     let public_config = public_mihomo_config(config);
     app.emit("config://mihomo-changed", public_config.clone())

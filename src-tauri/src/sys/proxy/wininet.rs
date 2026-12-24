@@ -140,23 +140,79 @@ fn write(settings: &Settings) -> Result<(), String> {
     Ok(())
 }
 
+// WinINet accepts a host, not a URL, a host:port pair or a protocol list.
+fn endpoint_host(host: &str) -> Result<String, String> {
+    let invalid = "Expected a proxy hostname or IP address";
+    let address = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    if let Ok(ip) = address.parse::<std::net::Ipv6Addr>() {
+        return Ok(format!("[{ip}]"));
+    }
+    if host.parse::<std::net::Ipv4Addr>().is_ok() {
+        return Ok(host.to_owned());
+    }
+    let name = host.strip_suffix('.').unwrap_or(host);
+    if name.len() > 253
+        || name.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        || name.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+    {
+        return Err(invalid.into());
+    }
+    Ok(host.to_owned())
+}
+
+// Validate the draft without starting PAC, inspecting network services or
+// requiring a running core. Disabling an existing proxy bypasses this path.
+pub(super) fn validate_settings(
+    mut settings: SystemProxyConfig,
+) -> Result<SystemProxyConfig, String> {
+    let host = settings.host.as_deref().unwrap_or_default().trim();
+    let host = if host.is_empty() {
+        DEFAULT_PROXY_HOST
+    } else {
+        host
+    };
+    endpoint_host(host)?;
+    settings.host = Some(host.to_owned());
+    let mode = settings.mode.as_deref().unwrap_or("manual");
+    if !matches!(mode, "manual" | "auto") {
+        return Err("Unsupported system proxy mode".into());
+    }
+    settings.mode = Some(mode.to_owned());
+    let mut seen = std::collections::HashSet::new();
+    let mut bypass = Vec::new();
+    for item in settings.bypass.unwrap_or_else(default_bypass) {
+        if item.contains(';') || item.chars().any(char::is_control) {
+            return Err("Enter one bypass address per line without semicolons".into());
+        }
+        let entry = item.trim();
+        if !entry.is_empty() && seen.insert(entry.to_ascii_lowercase()) {
+            bypass.push(entry.to_owned());
+        }
+    }
+    settings.bypass = Some(bypass);
+    if !settings.enable && settings.mode.as_deref() == Some("auto") {
+        validate_pac_script(settings.pac_script.as_deref().unwrap_or(DEFAULT_PAC_SCRIPT))?;
+    }
+    Ok(settings)
+}
+
 impl Settings {
     fn target(&self, config: &ResolvedProxyConfig) -> Result<Self, String> {
         let mut next = self.clone();
         match config.mode {
             ProxyMode::Manual => {
-                let host = config.host.trim_start_matches('[').trim_end_matches(']');
-                let host = if let Ok(ip) = host.parse::<std::net::Ipv6Addr>() {
-                    format!("[{ip}]")
-                } else if !host.is_empty()
-                    && host
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
-                {
-                    host.to_owned()
-                } else {
-                    return Err("Expected a proxy hostname or IP address".into());
-                };
+                let host = endpoint_host(&config.host)?;
                 next.flags = PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY;
                 next.server = format!("{}:{}", host, config.port);
                 next.bypass = config.bypass.join(";");

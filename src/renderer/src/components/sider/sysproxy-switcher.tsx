@@ -1,4 +1,6 @@
 import { Button, Card, CardBody, CardFooter, Tooltip } from '@heroui/react'
+import { showErrorSync } from '@renderer/utils/error-display'
+import { platform } from '@renderer/utils/init'
 import { toast } from '@renderer/components/base/toast'
 import BorderSwitch from '@renderer/components/base/border-swtich'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -28,6 +30,7 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
   const enable = actual?.enabled ?? false
   const [busy, setBusy] = React.useState(false)
   React.useEffect(() => {
+    if (platform === 'win32') return
     return manageListenerRegistration(
       listenSystemProxyError((error) => toast.error(error.message)),
       'system-proxy://error'
@@ -49,7 +52,8 @@ const SysproxySwitcher: React.FC<Props> = (props) => {
       setBusy(true)
       await triggerSysProxy(enable)
     } catch (e) {
-      toast.error(String(e))
+      if (platform === 'win32') showErrorSync(e, t('common.error.sysproxySetupFailed'))
+      else toast.error(String(e))
     } finally {
       setBusy(false)
     }

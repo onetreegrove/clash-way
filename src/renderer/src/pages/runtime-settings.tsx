@@ -1,3 +1,4 @@
+import { errorMessage } from '@renderer/utils/error-message'
 import { Button, Select, SelectItem, Switch, Input } from '@heroui/react'
 import UpdaterModal, { type Release } from '@renderer/components/updater/updater-modal'
 import { platform } from '@renderer/utils/init'
@@ -24,6 +25,17 @@ export default function RuntimeSettings(): React.JSX.Element {
   const [checking, setChecking] = useState(false)
   const [pending, setPending] = useState(false)
   const { controledMihomoConfig: core } = useControledMihomoConfig()
+  const [drafts, setDrafts] = useState<Record<string, string | undefined>>({})
+  const inputProps = (key: string, saved: string) =>
+    platform === 'win32'
+      ? {
+          value: drafts[key] ?? saved,
+          onValueChange: (value: string) => setDrafts((prev) => ({ ...prev, [key]: value }))
+        }
+      : { defaultValue: saved }
+  const finishEdit = (key: string): void => {
+    if (platform === 'win32') setDrafts((prev) => ({ ...prev, [key]: undefined }))
+  }
   const run = (action: () => Promise<void>): void => {
     void action().catch((error: unknown) => toast.error(String(error)))
   }
@@ -74,7 +86,7 @@ export default function RuntimeSettings(): React.JSX.Element {
         </Switch>
         {error && (
           <p role="alert" className="text-danger">
-            {String(error)}
+            {errorMessage(error)}
           </p>
         )}
         {(
@@ -162,11 +174,25 @@ export default function RuntimeSettings(): React.JSX.Element {
         </Select>
         <Input
           label={t('runtime.testUrl', 'Delay test URL')}
-          defaultValue={appConfig?.delayTestUrl ?? ''}
+          {...inputProps('delayTestUrl', appConfig?.delayTestUrl ?? '')}
           placeholder="https://www.gstatic.com/generate_204"
           onBlur={(e) => {
             const url = e.target.value.trim()
-            if (!url || /^https?:\/\//.test(url)) void patchAppConfig({ delayTestUrl: url })
+            finishEdit('delayTestUrl')
+            if (platform === 'win32' && url) {
+              let parsed: URL | undefined
+              try {
+                parsed = new URL(url)
+              } catch {
+                // The invalid draft is handled below without saving it.
+              }
+              if (!parsed || !/^https?:\/\//i.test(url) || parsed.username || parsed.password) {
+                toast.error(t('errors.url'))
+                return
+              }
+            }
+            if (platform === 'win32' || !url || /^https?:\/\//.test(url))
+              void patchAppConfig({ delayTestUrl: url })
             else toast.error('HTTP(S) URL')
           }}
         />
@@ -177,12 +203,17 @@ export default function RuntimeSettings(): React.JSX.Element {
             min={1000}
             max={60000}
             label={t('runtime.' + key, key) + ' (ms)'}
-            defaultValue={String(
-              appConfig?.[key] ?? (key === 'subscriptionTimeout' ? 30000 : 5000)
+            {...inputProps(
+              key,
+              String(appConfig?.[key] ?? (key === 'subscriptionTimeout' ? 30000 : 5000))
             )}
             onBlur={(event) => {
-              if (event.target.checkValidity() && event.target.value)
+              finishEdit(key)
+              if (event.target.checkValidity() && event.target.value) {
                 void patchAppConfig({ [key]: Number(event.target.value) })
+              } else if (platform === 'win32') {
+                toast.error(t('errors.timeoutRange'))
+              }
             }}
           />
         ))}

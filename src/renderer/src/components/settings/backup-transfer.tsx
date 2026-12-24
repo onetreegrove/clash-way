@@ -2,6 +2,10 @@ import { Button, Input, Select, SelectItem } from '@heroui/react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@renderer/components/base/toast'
+import { platform } from '@renderer/utils/init'
+import { getCoreState } from '@renderer/platform/core'
+import { getSystemProxyState } from '@renderer/platform/system-proxy'
+import { showErrorSync } from '@renderer/utils/error-display'
 import { invokeCommand } from '@renderer/platform/tauri'
 
 export default function Backup(): React.JSX.Element {
@@ -12,38 +16,59 @@ export default function Backup(): React.JSX.Element {
   const [token, setToken] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
+  const windows = platform === 'win32'
+  const shortPassword = (windows ? Array.from(password).length : password.length) < 10
   const transfer = async (restore: boolean): Promise<void> => {
-    if (
-      restore &&
-      !window.confirm(
-        t(
-          'extensions.restoreWarning',
-          'Stop Mihomo and turn off the system proxy first. Restore replaces settings, profiles and overrides and quits the app. TUN, system proxy and script trust will be disabled. Continue?'
-        )
-      )
-    )
-      return
-    if (
-      !restore &&
-      target !== 'local' &&
-      location &&
-      !window.confirm(t('extensions.overwrite', 'Replace the remote backup?'))
-    )
-      return
+    if (busy || shortPassword) return
     setBusy(true)
     try {
+      if (restore && windows) {
+        // Avoid a file picker or remote download when restore cannot proceed.
+        // The backend checks the same preconditions again before committing.
+        const [core, proxy] = await Promise.all([getCoreState(), getSystemProxyState()])
+        if (core.status !== 'stopped' || proxy.enabled || proxy.recovering) {
+          toast.error(t('errors.restoreBusy'))
+          return
+        }
+      }
+      if (
+        restore &&
+        !window.confirm(
+          windows
+            ? t('extensions.windowsRestore')
+            : t(
+                'extensions.restoreWarning',
+                'Stop Mihomo and turn off the system proxy first. Restore replaces settings, profiles and overrides and quits the app. TUN, system proxy and script trust will be disabled. Continue?'
+              )
+        )
+      )
+        return
+      if (
+        !restore &&
+        target !== 'local' &&
+        location &&
+        !window.confirm(t('extensions.overwrite', 'Replace the remote backup?'))
+      )
+        return
       const result = await invokeCommand<string | null>('transfer_backup', {
         options: { target, location, user, token, password, restore }
       })
       if (result === null) return
       if (result) setLocation(result)
+      if (windows) {
+        setPassword('')
+        setToken('')
+      }
       toast.success(t('common.success', 'Success'))
     } catch (error) {
-      toast.error(String(error))
+      if (windows) showErrorSync(error, t(restore ? 'extensions.restore' : 'extensions.export'))
+      else toast.error(String(error))
     } finally {
       setBusy(false)
-      setPassword('')
-      setToken('')
+      if (!windows) {
+        setPassword('')
+        setToken('')
+      }
     }
   }
   return (
@@ -108,14 +133,14 @@ export default function Backup(): React.JSX.Element {
       />
       <div className="flex gap-2">
         <Button
-          isDisabled={busy || password.length < 10}
+          isDisabled={busy || shortPassword}
           color="primary"
           onPress={() => void transfer(false)}
         >
           {t('extensions.export', 'Back up')}
         </Button>
         <Button
-          isDisabled={busy || password.length < 10}
+          isDisabled={busy || shortPassword}
           color="warning"
           variant="flat"
           onPress={() => void transfer(true)}

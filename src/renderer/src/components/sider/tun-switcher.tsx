@@ -39,7 +39,11 @@ const TunSwitcher: React.FC<Props> = (props) => {
   })
   const transform = tf ? { x: tf.x, y: tf.y, scaleX: 1, scaleY: 1 } : null
   const onChange = async (enable: boolean): Promise<void> => {
-    if (platform === 'win32' && enable && tunState?.authorizationState !== 'authorized') {
+    if (
+      platform === 'win32' &&
+      enable &&
+      (tunState?.authorizationState !== 'authorized' || !tunState.windowsSettings)
+    ) {
       navigate('/tun')
       return
     }

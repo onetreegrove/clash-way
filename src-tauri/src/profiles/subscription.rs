@@ -38,6 +38,9 @@ pub(super) async fn download(
     config: &ConfigState,
     app: Option<&AppHandle>,
 ) -> Result<String, String> {
+    // Usage and expiry are scoped to this response, including a missing header.
+    #[cfg(windows)]
+    item.remove("extra");
     let body = if item.get("substore") == Some(&Value::Bool(true)) {
         let path = item.get("url").and_then(Value::as_str).unwrap_or_default();
         let target = crate::substore::resolve(app.ok_or("Missing session")?, path).await?;
@@ -174,6 +177,7 @@ async fn request_text(
         let mut extra = Map::new();
         for part in header.split(';') {
             if let Some((key, value)) = part.trim().split_once('=') {
+                let key = key.trim();
                 if matches!(key, "upload" | "download" | "total" | "expire") {
                     if let Ok(n) = value.trim().parse::<u64>() {
                         extra.insert(key.into(), json!(n));
@@ -195,12 +199,23 @@ async fn request_text(
     Ok(body)
 }
 
+#[cfg(windows)]
+pub(super) fn source_changed(item: &Map<String, Value>, expected: &Value) -> bool {
+    item.get("type").and_then(Value::as_str) == Some("remote")
+        && item.get("substore") != Some(&Value::Bool(true))
+        && ["url", "authToken", "userAgent"].iter().any(|key| {
+            item.get(*key).and_then(Value::as_str).unwrap_or_default()
+                != expected[*key].as_str().unwrap_or_default()
+        })
+}
+
 pub(super) async fn refresh(
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     state: &ProfileState,
     config: &ConfigState,
     core: &CoreState,
     id: &str,
+    edit: Option<(Map<String, Value>, Value)>,
 ) -> Result<Value, String> {
     let (previous, old_content) = {
         let _lock = state.lock_mutations().await;
@@ -213,8 +228,16 @@ pub(super) async fn refresh(
     if previous["type"] != "remote" {
         return Err("Only remote profiles can be refreshed".into());
     }
-    let mut item = previous.as_object().cloned().ok_or("Invalid profile")?;
-    let content = download(&mut item, config, Some(app)).await?;
+    let mut item = if let Some((item, expected)) = edit {
+        if expected != previous || item.get("id").and_then(Value::as_str) != Some(id) {
+            return Err("profileChanged".into());
+        }
+        item
+    } else {
+        previous.as_object().cloned().ok_or("Invalid profile")?
+    };
+    // Downloads run outside the lifecycle lock. Recheck both sources before publishing.
+    let content = download(&mut item, config, app).await?;
     let _lock = state.lock_mutations().await;
     state.recover_pending_transaction(config)?;
     let index = config.profile_index()?;
@@ -224,19 +247,45 @@ pub(super) async fn refresh(
     {
         return Err("Profile changed while downloading. Retry the update.".into());
     }
-    if content != old_content
-        && serialize_profile_yaml(parse_profile_yaml(&content, id)?, id)? != old_content
+    let parsed = parse_profile_yaml(&content, id)?;
+    let normalized = serialize_profile_yaml(parsed.clone(), id)?;
+    let same_overrides = item.get("override") == previous.get("override");
+    if normalized == old_content && same_overrides {
+        return state.update_profile_metadata(config, item);
+    }
+    let next = state.metadata_candidate(config, item)?;
+    if index["current"] != id {
+        state
+            .validate_candidate(config, core, &content, id, &next)
+            .await?;
+    }
+    #[cfg(windows)]
     {
         if index["current"] != id {
-            state
-                .validate_candidate(config, core, &content, id, &index)
-                .await?;
+            config.publish_profile_pair(&next, format!("profiles/{id}.yaml"), normalized)?;
+            return Ok(next);
         }
+        let preferences = config.app_config()?;
+        let runtime = state.compose_profile(
+            parsed,
+            Some(profile_item(&next, id)?),
+            config.controlled_mihomo_config()?,
+            &preferences,
+            &config.override_index()?,
+        )?;
+        crate::config::runtime::commit_with_policy(core, runtime, Some(&preferences), || {
+            config.publish_profile_pair(&next, format!("profiles/{id}.yaml"), normalized)?;
+            Ok(next)
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
         state
             .set_profile_str_locked(id, &content, config, core)
             .await?;
+        ProfileState::update_index(config, next)
     }
-    state.update_profile_metadata(config, item)
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! Windows TUN remembers only explicit user actions. Prefer the on-demand
 //! service, retaining direct TUN for elevated installs without that service.
 use super::{
-    preferences::{Preferences, Settings},
+    preferences::{Preferences, Settings, StoredPreferences},
     service, uplink,
 };
 use crate::{
@@ -75,7 +75,7 @@ pub(crate) enum Session {
     Service(service::Bridge),
 }
 
-fn desired(profiles: &ProfileState) -> bool {
+pub(crate) fn desired(profiles: &ProfileState) -> bool {
     profiles
         .windows_tun
         .lock()
@@ -182,13 +182,21 @@ fn snapshot(profiles: &ProfileState, running: bool) -> Value {
     let installed = service::available();
     let outdated = installed && service::outdated();
     let active = desired(profiles);
-    let prefs = Preferences::read(profiles).unwrap_or_default();
+    let (settings, damaged, error) = match Preferences::inspect(profiles) {
+        Ok(StoredPreferences::Valid(prefs)) => (Some(prefs.settings), false, Value::Null),
+        Ok(StoredPreferences::Damaged(_)) => (None, true, Value::Null),
+        Err(message) => (
+            None,
+            false,
+            json!({"code":"windowsTunRead","message":message,"rollbackStatus":"notAttempted","uncertain":false}),
+        ),
+    };
     json!({
         "serviceInstalled":installed,"serviceOutdated":outdated,
-        "windowsSettings":prefs.settings,
+        "windowsSettings":settings,"windowsSettingsDamaged":damaged,
         "desiredEnabled":active, "effectiveEnabled":active && running && routed(),
         "authorizationState":if !outdated && (installed || elevated()) {"authorized"} else {"notAuthorized"},
-        "transitionPhase":"idle", "lastError":null
+        "transitionPhase":"idle", "lastError":error
     })
 }
 
@@ -215,6 +223,7 @@ pub async fn get_tun_state(
 
 enum Request {
     Toggle(bool),
+    Repair,
     Settings(Settings),
     Restore,
     Rebind,
@@ -231,9 +240,31 @@ async fn change(
     }
     profiles.recover_pending_transaction(config)?;
     let current = desired(profiles);
-    let mut prefs = Preferences::read(profiles)?;
-    let persist = matches!(request, Request::Toggle(_) | Request::Settings(_));
+    let mut prefs = match Preferences::inspect(profiles)? {
+        StoredPreferences::Damaged(bytes) => match request {
+            Request::Restore => return Ok(()),
+            Request::Repair | Request::Toggle(false) => {
+                Preferences::backup_damaged(profiles, &bytes)?;
+                Preferences::default()
+            }
+            _ => return Err("Repair the damaged Windows TUN settings first.".into()),
+        },
+        StoredPreferences::Valid(_) if matches!(request, Request::Repair) => {
+            return Err("Windows TUN settings are already valid. Reload before retrying.".into());
+        }
+        StoredPreferences::Valid(prefs) => prefs,
+    };
+    let persist = matches!(
+        request,
+        Request::Toggle(_) | Request::Settings(_) | Request::Repair
+    );
     let enable = match request {
+        Request::Repair => {
+            if !current {
+                return prefs.save(profiles);
+            }
+            false
+        }
         Request::Settings(settings) => {
             settings.validate()?;
             prefs.settings = settings;
@@ -343,6 +374,22 @@ async fn transition(
     result.map(|_| state)
 }
 
+// The caller already holds the profile mutation lock. Do not leave a remembered
+// startup request behind if the last subscription is removed after a failed restore.
+pub(crate) async fn disable_for_empty_profile(
+    app: &AppHandle,
+    profiles: &ProfileState,
+    config: &ConfigState,
+    core: &CoreState,
+) -> Result<(), String> {
+    if desired(profiles)
+        || matches!(Preferences::inspect(profiles)?, StoredPreferences::Valid(prefs) if prefs.enabled)
+    {
+        transition(app, profiles, config, core, Request::Toggle(false)).await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn recover(
     app: &AppHandle,
     profiles: &ProfileState,
@@ -447,9 +494,10 @@ pub async fn manage_windows_tun_service(
     }
     service::manage(install).await?;
     if !install {
-        let mut prefs = Preferences::read(&profiles).unwrap_or_default();
-        prefs.enabled = false;
-        prefs.save(&profiles)?;
+        if let StoredPreferences::Valid(mut prefs) = Preferences::inspect(&profiles)? {
+            prefs.enabled = false;
+            prefs.save(&profiles)?;
+        }
     }
     let state = snapshot(&profiles, false);
     let _ = app.emit("tun://state-changed", &state);
@@ -466,6 +514,17 @@ pub async fn set_tun_enabled(
         return Err("Windows TUN requires the main window".into());
     }
     command(&app, Some(Request::Toggle(enable))).await
+}
+
+#[tauri::command]
+pub async fn repair_windows_tun_settings(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Windows TUN requires the main window".into());
+    }
+    command(&app, Some(Request::Repair)).await
 }
 
 #[tauri::command]

@@ -1368,6 +1368,9 @@ pub async fn apply_system_proxy(
 ) -> Result<SystemProxySnapshot, SystemProxyError> {
     let profiles = app.state::<crate::profiles::ProfileState>();
     let _lock = profiles.lock_mutations().await;
+    #[cfg(windows)]
+    let settings = wininet::validate_settings(settings)
+        .map_err(|e| SystemProxyError::simple("invalidConfig", e))?;
     apply_requested(&app, &proxy, &config, settings).await
 }
 
@@ -1382,6 +1385,9 @@ pub async fn save_system_proxy_settings(
     let _guard = profiles.lock_mutations().await;
     // Saving the PAC or bypass list must not enable a disabled proxy.
     settings.enable = proxy.snapshot().await.enabled;
+    #[cfg(windows)]
+    let settings = wininet::validate_settings(settings)
+        .map_err(|e| SystemProxyError::simple("invalidConfig", e))?;
     apply_requested(&app, &proxy, &config, settings).await
 }
 

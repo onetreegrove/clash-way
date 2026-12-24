@@ -58,10 +58,10 @@ export const CONNECTION_TABLE_COLUMNS: ColumnConfig[] = [
     labelKey: 'connections.detail.connectionType',
     width: 120,
     minWidth: 100,
-    getValue: (conn) => `${conn.metadata.type}(${conn.metadata.network})`,
+    getValue: (conn) => `${conn.metadata.type || '—'}(${conn.metadata.network || '—'})`,
     render: (conn) => (
       <span className="text-xs">
-        {conn.metadata.type}({conn.metadata.network.toUpperCase()})
+        {conn.metadata.type || '—'}({conn.metadata.network?.toUpperCase() || '—'})
       </span>
     )
   },

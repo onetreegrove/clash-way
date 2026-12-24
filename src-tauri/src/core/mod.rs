@@ -2536,10 +2536,15 @@ impl CoreState {
         self.delay_health_commit.store(true, Ordering::Relaxed);
     }
 
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
     pub(crate) fn force_health_failures_for_test(&self, failures: usize) {
         self.forced_health_failures
             .store(failures, Ordering::Relaxed);
+    }
+
+    #[cfg(all(test, windows))]
+    pub(crate) fn fail_next_start_for_test(&self) {
+        self.force_health_failures_for_test(START_ATTEMPTS);
     }
 }
 

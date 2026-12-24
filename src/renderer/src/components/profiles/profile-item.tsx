@@ -18,6 +18,7 @@ import dayjs from '@renderer/utils/dayjs'
 import React, { Key, useMemo, useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { platform } from '@renderer/utils/init'
 import { openFile } from '@renderer/utils/ipc'
 import { useAppConfig } from '@renderer/hooks/use-app-config'
 import { useTranslation } from 'react-i18next'
@@ -31,8 +32,9 @@ import QrCodeModal from './qr-code-modal'
 interface Props {
   info: IProfileItem
   isCurrent: boolean
-  updateProfileItem: (item: IProfileItem) => Promise<void>
-  removeProfileItem: (id: string) => Promise<void>
+  isOnly: boolean
+  updateProfileItem: (item: IProfileItem, expected: IProfileItem) => Promise<void>
+  removeProfileItem: (id: string, confirmLast: boolean) => Promise<void>
   mutateProfileConfig: () => void
   onPress: () => Promise<void>
 }
@@ -49,7 +51,10 @@ const ProfileItem: React.FC<Props> = (props) => {
   const { info, removeProfileItem, mutateProfileConfig, updateProfileItem, onPress, isCurrent } =
     props
   const extra = info?.extra
-  const usage = (extra?.upload ?? 0) + (extra?.download ?? 0)
+  const usage =
+    extra?.upload === undefined && extra?.download === undefined
+      ? undefined
+      : (extra?.upload ?? 0) + (extra?.download ?? 0)
   const total = extra?.total ?? 0
   const { appConfig, patchAppConfig } = useAppConfig()
   const { profileDisplayDate = 'expire' } = appConfig || {}
@@ -59,7 +64,8 @@ const ProfileItem: React.FC<Props> = (props) => {
   const [openRulesEditor, setOpenRulesEditor] = useState(false)
   const [openTunnelsEditor, setOpenTunnelsEditor] = useState(false)
   const [openQrCode, setOpenQrCode] = useState(false)
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
+  const [deleteMode, setDeleteMode] = useState<'regular' | 'last'>()
+  const [deleting, setDeleting] = useState(false)
   const [dropdownOpen, setDropdownOpen] = useState(false)
   const {
     attributes,
@@ -164,7 +170,8 @@ const ProfileItem: React.FC<Props> = (props) => {
         break
       }
       case 'delete': {
-        setShowDeleteConfirm(true)
+        if (!deleting)
+          setDeleteMode(platform === 'win32' && props.isOnly && isCurrent ? 'last' : 'regular')
         break
       }
 
@@ -250,16 +257,27 @@ const ProfileItem: React.FC<Props> = (props) => {
           updateProfileItem={updateProfileItem}
         />
       )}
-      {showDeleteConfirm && (
+      {deleteMode && (
         <BaseConfirmModal
-          isOpen={showDeleteConfirm}
+          isOpen
           title={t('profiles.deleteConfirm.title')}
-          content={t('profiles.deleteConfirm.content', { name: info.name })}
-          onCancel={() => setShowDeleteConfirm(false)}
+          content={t(
+            deleteMode === 'last'
+              ? 'profiles.deleteConfirm.last'
+              : 'profiles.deleteConfirm.content',
+            { name: info.name }
+          )}
+          onCancel={() => setDeleteMode(undefined)}
           onConfirm={async () => {
-            await removeProfileItem(info.id)
-            mutateProfileConfig()
-            setShowDeleteConfirm(false)
+            setDeleteMode(undefined)
+            setDeleting(true)
+            try {
+              await removeProfileItem(info.id, deleteMode === 'last')
+            } catch {
+              // The profile hook already reports the error.
+            } finally {
+              setDeleting(false)
+            }
           }}
         />
       )}
@@ -340,7 +358,10 @@ const ProfileItem: React.FC<Props> = (props) => {
               <div
                 className={`mt-2 flex justify-between ${isCurrent ? 'text-primary-foreground' : 'text-foreground'}`}
               >
-                <small>{`${calcTraffic(usage)}/${calcTraffic(total)}`}</small>
+                <small>
+                  {usage === undefined ? '—' : calcTraffic(usage)} /{' '}
+                  {total > 0 ? calcTraffic(total) : '—'}
+                </small>
                 {profileDisplayDate === 'expire' ? (
                   <Button
                     size="sm"
@@ -350,9 +371,11 @@ const ProfileItem: React.FC<Props> = (props) => {
                       await patchAppConfig({ profileDisplayDate: 'update' })
                     }}
                   >
-                    {extra.expire
-                      ? dayjs.unix(extra.expire).format('YYYY-MM-DD')
-                      : t('profiles.neverExpire')}
+                    {extra.expire === undefined
+                      ? '—'
+                      : extra.expire
+                        ? dayjs.unix(extra.expire).format('YYYY-MM-DD')
+                        : t('profiles.neverExpire')}
                   </Button>
                 ) : (
                   <Button
@@ -397,7 +420,7 @@ const ProfileItem: React.FC<Props> = (props) => {
                 </Chip>
               </div>
             )}
-            {extra && (
+            {extra && total > 0 && usage !== undefined && (
               <Progress
                 className="w-full"
                 aria-label={t('profiles.trafficUsage')}

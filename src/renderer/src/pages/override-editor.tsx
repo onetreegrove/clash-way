@@ -1,3 +1,4 @@
+import { errorMessage } from '@renderer/utils/error-message'
 import { Button, Input, Select, SelectItem, Switch, Textarea } from '@heroui/react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -36,7 +37,7 @@ export default function OverrideEditor(): React.JSX.Element {
       mutateOverrideConfig()
       toast.success(t('runtime.saved', 'Saved'))
     } catch (e) {
-      setError(String(e))
+      setError(errorMessage(e))
     } finally {
       setPending(false)
     }
@@ -49,7 +50,7 @@ export default function OverrideEditor(): React.JSX.Element {
       const file = await downloadOverride(draft.url)
       setDraft({ ...draft, type: 'remote', trusted: false, file })
     } catch (e) {
-      setError(String(e))
+      setError(errorMessage(e))
     } finally {
       setPending(false)
     }

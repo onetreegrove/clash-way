@@ -35,8 +35,6 @@ export function calcPercent(
   download: number | undefined,
   total: number | undefined
 ): number {
-  if (upload === undefined || download === undefined || total === undefined) {
-    return 100
-  }
-  return Math.round(((upload + download) / total) * 100)
+  if (!total || total < 0) return 0
+  return Math.min(100, Math.round((((upload ?? 0) + (download ?? 0)) / total) * 100))
 }

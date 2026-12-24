@@ -64,18 +64,55 @@ pub(super) struct Preferences {
     pub enabled: bool,
     pub settings: Settings,
 }
+pub(super) enum StoredPreferences {
+    Valid(Preferences),
+    Damaged(Vec<u8>),
+}
+
 impl Preferences {
-    pub fn read(profiles: &ProfileState) -> Result<Self, String> {
+    // Only decode/validation failures are repairable. Never replace an unreadable file.
+    pub fn inspect(profiles: &ProfileState) -> Result<StoredPreferences, String> {
         let bytes = match std::fs::read(profiles.windows_tun_path()) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(StoredPreferences::Valid(Self::default()));
+            }
             Err(e) => return Err(e.to_string()),
         };
-        let prefs: Self = serde_json::from_slice(&bytes)
-            .map_err(|e| format!("Invalid Windows TUN preferences: {e}"))?;
-        prefs.settings.validate()?;
-        Ok(prefs)
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(prefs) if prefs.settings.validate().is_ok() => Ok(StoredPreferences::Valid(prefs)),
+            _ => Ok(StoredPreferences::Damaged(bytes)),
+        }
     }
+
+    pub fn read(profiles: &ProfileState) -> Result<Self, String> {
+        match Self::inspect(profiles)? {
+            StoredPreferences::Valid(prefs) => Ok(prefs),
+            StoredPreferences::Damaged(_) => {
+                Err("Repair the damaged Windows TUN settings first.".into())
+            }
+        }
+    }
+
+    pub fn backup_damaged(profiles: &ProfileState, bytes: &[u8]) -> Result<(), String> {
+        use std::{fs::OpenOptions, io::Write, time::SystemTime};
+        let stamp = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos();
+        let path = profiles
+            .windows_tun_path()
+            .with_file_name(format!("windows-tun.{stamp}.invalid.json"));
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .map_err(|e| format!("Could not back up Windows TUN settings: {e}"))?;
+        file.write_all(bytes)
+            .and_then(|_| file.sync_all())
+            .map_err(|e| format!("Could not back up Windows TUN settings: {e}"))
+    }
+
     pub fn save(&self, profiles: &ProfileState) -> Result<(), String> {
         self.settings.validate()?;
         atomic_write(

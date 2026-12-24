@@ -1,6 +1,8 @@
 pub(crate) mod backup;
 mod overrides;
 mod subscription;
+#[cfg(all(test, windows))]
+mod windows_tests;
 use crate::{
     config::{merge_mihomo_values, ConfigState},
     core::CoreState,
@@ -509,6 +511,12 @@ impl ProfileState {
         self.pause_switch_after_lock_if_hooked().await;
         self.recover_pending_transaction(config)?;
         let old_index = config.profile_index()?;
+        // Check under the lock: a second selection can have been queued while
+        // the first was still starting the core. Metadata changes bypass this.
+        #[cfg(windows)]
+        if old_index["current"] == id {
+            return Ok(old_index);
+        }
         let mut next_index = old_index.clone();
         ensure_profile_exists(&next_index, id)?;
         next_index
@@ -542,10 +550,7 @@ impl ProfileState {
                 "old_index": old_index,
                 "next_index": next_index,
             }))?;
-            if let Err(error) = core
-                .restart_operation_with_runtime_config(candidate.clone())
-                .await
-            {
+            if let Err(error) = restart_profile(core, candidate, &previous_runtime).await {
                 self.clear_transaction()?;
                 return Err(error);
             }
@@ -626,6 +631,20 @@ impl ProfileState {
         Ok(next_index)
     }
 
+    async fn save_editor_locked(
+        &self,
+        id: &str,
+        content: &str,
+        expected: &str,
+        config: &ConfigState,
+        core: &CoreState,
+    ) -> Result<(), String> {
+        if self.read_profile(id)? != expected {
+            return Err("profileChanged".into());
+        }
+        self.set_profile_str_locked(id, content, config, core).await
+    }
+
     async fn set_profile_str_locked(
         &self,
         id: &str,
@@ -636,6 +655,9 @@ impl ProfileState {
         let index = config.profile_index()?;
         ensure_profile_exists(&index, id)?;
         if index.get("current").and_then(Value::as_str) != Some(id) {
+            #[cfg(windows)]
+            self.validate_candidate(config, core, content, id, &index)
+                .await?;
             return self.write_profile(id, content);
         }
 
@@ -693,16 +715,15 @@ impl ProfileState {
         }
 
         if running && !hot_reload {
-            if let Err(error) = core.restart_operation_with_runtime_config(candidate).await {
+            let previous = previous_runtime.expect("running restart has a previous runtime");
+            if let Err(error) = restart_profile(core, candidate, &previous).await {
                 self.discard_staged_profile(&staged_profile);
                 self.clear_transaction()?;
                 return Err(error);
             }
             if let Err(error) = self.publish_staged_profile(&staged_profile, &path) {
                 return match core
-                    .restart_operation_with_runtime_config(
-                        previous_runtime.expect("running restart has a previous runtime"),
-                    )
+                    .restart_operation_with_runtime_config(previous)
                     .await
                 {
                     Ok(_) => {
@@ -841,7 +862,9 @@ impl ProfileState {
                 .expect("profile index was validated")
                 .insert("current".into(), Value::String(id.clone()));
         }
-        if select_new_profile || remote {
+        #[cfg(windows)]
+        self.check_override_links(profile_item(&next_index, &id)?, config)?;
+        if select_new_profile || remote || cfg!(windows) {
             self.validate_candidate(config, core, &content, &id, &next_index)
                 .await?;
         }
@@ -1059,6 +1082,8 @@ impl ProfileState {
             .position(|entry| entry.get("id").and_then(Value::as_str) == Some(&id))
             .expect("profile existence was checked");
         items[position] = Value::Object(item);
+        #[cfg(windows)]
+        self.check_override_links(&items[position], config)?;
         validate_profile_index(&index)?;
         Ok(index)
     }
@@ -1070,6 +1095,36 @@ impl ProfileState {
     ) -> Result<Value, String> {
         Self::update_index(config, self.metadata_candidate(config, item)?)
     }
+}
+
+async fn restart_profile(
+    core: &CoreState,
+    candidate: Value,
+    previous: &Value,
+) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use crate::core::DelayedRestartBeginError;
+        // Unlike a plain restart, this also restores the old child when a
+        // validated candidate fails during startup (including bridge startup).
+        let tx = core
+            .begin_delayed_restart_transaction(candidate, previous.clone())
+            .await
+            .map_err(|error| match error {
+                DelayedRestartBeginError::Restored { message, .. } => message,
+                DelayedRestartBeginError::Uncertain { message, .. } => {
+                    format!("Profile recovery could not be confirmed. {message}")
+                }
+            })?;
+        core.commit_delayed_restart_transaction(tx);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = previous;
+        core.restart_operation_with_runtime_config(candidate)
+            .await?;
+    }
+    Ok(())
 }
 
 fn transaction_profile_indexes(
@@ -1375,11 +1430,12 @@ pub async fn set_profile_str(
     core: State<'_, CoreState>,
     id: String,
     content: String,
+    expected: String,
 ) -> Result<(), String> {
     let _lock = state.mutation_lock.lock().await;
     state.recover_pending_transaction(&config)?;
     state
-        .set_profile_str_locked(&id, &content, &config, &core)
+        .save_editor_locked(&id, &content, &expected, &config, &core)
         .await
 }
 
@@ -1432,10 +1488,25 @@ pub async fn refresh_profile_item(
     core: State<'_, CoreState>,
     id: String,
 ) -> Result<Value, String> {
-    let index = subscription::refresh(&app, &state, &config, &core, &id).await?;
+    let index = subscription::refresh(Some(&app), &state, &config, &core, &id, None).await?;
     app.emit("config://profiles-changed", &index)
         .map_err(|e| e.to_string())?;
     Ok(index)
+}
+
+fn ensure_editor_metadata(
+    index: &Value,
+    item: &Map<String, Value>,
+    expected: &Value,
+) -> Result<(), String> {
+    let id = item
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("Missing profile ID")?;
+    if profile_item(index, id)? != expected {
+        return Err("profileChanged".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1445,9 +1516,8 @@ pub async fn update_profile_item(
     config: State<'_, ConfigState>,
     state: State<'_, ProfileState>,
     item: Value,
+    expected: Value,
 ) -> Result<Value, String> {
-    let _lock = state.mutation_lock.lock().await;
-    state.recover_pending_transaction(&config)?;
     let item = item
         .as_object()
         .cloned()
@@ -1459,8 +1529,39 @@ pub async fn update_profile_item(
             subscription::url(&item)?;
         }
     }
+    #[cfg(windows)]
+    if subscription::source_changed(&item, &expected) {
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or("Missing profile ID")?
+            .to_owned();
+        let updated = subscription::refresh(
+            Some(&app),
+            &state,
+            &config,
+            &core,
+            &id,
+            Some((item, expected)),
+        )
+        .await?;
+        app.emit("config://profiles-changed", &updated)
+            .map_err(|e| e.to_string())?;
+        return Ok(updated);
+    }
+    let _lock = state.mutation_lock.lock().await;
+    state.recover_pending_transaction(&config)?;
     let previous = config.profile_index()?;
+    ensure_editor_metadata(&previous, &item, &expected)?;
     let next = state.metadata_candidate(&config, item)?;
+    #[cfg(windows)]
+    if let Some(id) = expected["id"].as_str() {
+        if next["current"] != id && expected["override"] != profile_item(&next, id)?["override"] {
+            state
+                .validate_candidate(&config, &core, &state.read_profile(id)?, id, &next)
+                .await?;
+        }
+    }
     let changed = if let Some(id) = previous["current"].as_str() {
         profile_item(&previous, id)?["override"] != profile_item(&next, id)?["override"]
     } else {
@@ -1485,22 +1586,52 @@ pub async fn remove_profile_item(
     state: State<'_, ProfileState>,
     core: State<'_, CoreState>,
     id: String,
+    confirm_last: Option<bool>,
 ) -> Result<Value, String> {
     let _lock = state.mutation_lock.lock().await;
     state.recover_pending_transaction(&config)?;
-    let path = state.profile_path(&id)?;
     let old_index = config.profile_index()?;
     ensure_profile_exists(&old_index, &id)?;
-    let current = old_index.get("current").and_then(Value::as_str) == Some(&id);
-    if current
-        && old_index
-            .get("items")
-            .and_then(Value::as_array)
-            .is_some_and(|items| items.len() == 1)
-    {
-        return Err("cannot remove the only active profile".into());
+    let last = old_index["current"] == id
+        && old_index["items"]
+            .as_array()
+            .is_some_and(|items| items.len() == 1);
+    #[cfg(windows)]
+    if last {
+        use tauri::Manager;
+        if confirm_last != Some(true) {
+            return Err("profileChanged".into());
+        }
+        // Release only this application's network session before switching to
+        // the empty configuration. Never delete the file if cleanup fails.
+        let proxy = app.state::<crate::sys::SystemProxyState>().snapshot().await;
+        if proxy.enabled || proxy.recovering || config.app_config()?["sysProxy"]["enable"] == true {
+            crate::sys::disable_system_proxy_before_stop(&app).await?;
+        }
+        crate::windows::tun::disable_for_empty_profile(&app, &state, &config, &core).await?;
     }
+    #[cfg(not(windows))]
+    {
+        let _ = confirm_last;
+        if last {
+            return Err("cannot remove the only active profile".into());
+        }
+    }
+    let index = remove_locked(&state, &config, &core, id, old_index).await?;
+    app.emit("config://profiles-changed", index.clone())
+        .map_err(|error| format!("failed to emit profile configuration change: {error}"))?;
+    Ok(index)
+}
 
+async fn remove_locked(
+    state: &ProfileState,
+    config: &ConfigState,
+    core: &CoreState,
+    id: String,
+    old_index: Value,
+) -> Result<Value, String> {
+    let path = state.profile_path(&id)?;
+    let current = old_index["current"] == id;
     let mut index = old_index.clone();
     let items = index
         .get_mut("items")
@@ -1508,25 +1639,49 @@ pub async fn remove_profile_item(
         .ok_or_else(|| "profile index items must be an array".to_string())?;
     items.retain(|entry| entry.get("id").and_then(Value::as_str) != Some(&id));
     if current {
-        let replacement = items
-            .first()
-            .and_then(|item| item.get("id"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| "no replacement profile is available".to_string())?
-            .to_string();
-        index
-            .as_object_mut()
-            .expect("profile index must be an object")
-            .insert("current".into(), Value::String(replacement));
+        if let Some(first) = items.first() {
+            let replacement = first["id"]
+                .as_str()
+                .ok_or("Invalid replacement profile")?
+                .to_owned();
+            index["current"] = Value::String(replacement);
+        } else {
+            // First import checks for an absent key, not a null value.
+            index
+                .as_object_mut()
+                .expect("validated profile index")
+                .remove("current");
+        }
     }
 
     if current {
+        // An older installation can contain invalid inactive subscriptions.
+        // Preflight in display order without disturbing the running core.
+        #[cfg(windows)]
+        if let Some(entries) = index["items"].as_array().filter(|items| items.len() > 1) {
+            let mut selected = None;
+            for entry in entries {
+                let candidate = entry["id"].as_str().ok_or("Invalid replacement profile")?;
+                let Ok(content) = state.read_profile(candidate) else {
+                    continue;
+                };
+                if state
+                    .validate_candidate(config, core, &content, candidate, &index)
+                    .await
+                    .is_ok()
+                {
+                    selected = Some(candidate.to_owned());
+                    break;
+                }
+            }
+            index["current"] = Value::String(selected.ok_or("No usable replacement profile")?);
+        }
         state
-            .activate_profile_selection_locked(old_index.clone(), index.clone(), &config, &core)
+            .activate_profile_selection_locked(old_index.clone(), index.clone(), config, core)
             .await?;
         if let Err(error) = fs::remove_file(&path) {
             return match state
-                .activate_profile_selection_locked(index.clone(), old_index, &config, &core)
+                .activate_profile_selection_locked(index.clone(), old_index, config, core)
                 .await
             {
                 Ok(_) => Err(format!("failed to remove profile {id}: {error}")),
@@ -1553,7 +1708,7 @@ pub async fn remove_profile_item(
             state.clear_transaction()?;
             return Err(format!("failed to stage profile removal {id}: {error}"));
         }
-        if let Err(error) = ProfileState::update_index(&config, index.clone()) {
+        if let Err(error) = ProfileState::update_index(config, index.clone()) {
             let rollback = serde_json::json!({
                 "kind": "remove-rollback",
                 "id": id,
@@ -1581,8 +1736,6 @@ pub async fn remove_profile_item(
         }
         state.clear_transaction()?;
     }
-    app.emit("config://profiles-changed", index.clone())
-        .map_err(|error| format!("failed to emit profile configuration change: {error}"))?;
     Ok(index)
 }
 

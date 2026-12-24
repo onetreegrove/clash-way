@@ -602,10 +602,10 @@ interface IOverrideConfig {
 }
 
 interface ISubscriptionUserInfo {
-  upload: number
-  download: number
-  total: number
-  expire: number
+  upload?: number
+  download?: number
+  total?: number
+  expire?: number
 }
 
 interface IProfileItem {

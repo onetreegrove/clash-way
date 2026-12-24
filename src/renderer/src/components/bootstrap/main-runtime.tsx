@@ -17,10 +17,24 @@ import {
   setWindowShortcut
 } from '@renderer/platform/desktop'
 import i18n from '@renderer/i18n'
+import { platform } from '@renderer/utils/init'
+import { manageListenerRegistration } from '@renderer/platform/tauri'
+import { listenSystemProxyError } from '@renderer/platform/system-proxy'
+import { showErrorSync } from '@renderer/utils/error-display'
 
 function RuntimePreferences({ recoveryError }: { recoveryError?: string }): null {
   const { appConfig } = useAppConfig()
   const ready = !!appConfig
+  useEffect(() => {
+    if (platform !== 'win32') return
+    // Background failures must also be visible when the proxy card is hidden.
+    return manageListenerRegistration(
+      listenSystemProxyError((error) =>
+        showErrorSync(error.message, i18n.t('common.error.sysproxySetupFailed'))
+      ),
+      'system-proxy://error'
+    )
+  }, [])
   const {
     widgetVisible = false,
     widgetPassthrough = false,

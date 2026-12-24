@@ -105,6 +105,22 @@ pub fn run_internal_mode() -> Option<i32> {
 }
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        // WebView2 needs HTML5 file drops for the subscription import page.
+        if let Some(main) = context
+            .config_mut()
+            .app
+            .windows
+            .iter_mut()
+            .find(|w| w.label == "main")
+        {
+            main.drag_drop_enabled = false;
+        }
+        context
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             let _ = desktop::show_main_window(app.clone());
@@ -211,6 +227,8 @@ pub fn run() {
             #[cfg(windows)]
             windows::tun::apply_windows_tun_settings,
             #[cfg(windows)]
+            windows::tun::repair_windows_tun_settings,
+            #[cfg(windows)]
             windows::tun::manage_windows_tun_service,
             #[cfg(windows)]
             windows::tun::get_tun_state,
@@ -286,7 +304,7 @@ pub fn run() {
 
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app, event| match event {
             tauri::RunEvent::WindowEvent {
