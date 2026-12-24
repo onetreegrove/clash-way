@@ -29,7 +29,8 @@ Windows 暂不提供 Sub-Store 或旧版数据迁移。系统代理和 PAC 仅�
 - 在「设置」中手动检查更新，或打开自动检查。应用启动后会检查一次，之后每 6 小时检查一次。新版提示只针对高于当前版本的 Windows x64 稳定包。没有 Windows 更新清单的旧版发布不会触发提示。
 - 点击新版提示，确认「下载、安装并重启」。下载时可取消。下载中断、版本变更、文件名与签名不匹配或验签失败时保持应用运行。验签通过后才开始恢复代理、停止 TUN 和内核。退出清理失败或超时会取消安装。升级已安装的 TUN 服务时可能出现 UAC 提示。
 - 未内置发布公钥的测试包只能前往 GitHub Releases 手动下载。使用 PowerShell 执行 `Get-FileHash -Algorithm SHA256 .\安装包文件名.exe`，与同一发布页的 `SHA256SUMS-windows` 对照。旧版应用和无公钥测试包首次升级到内置正式公钥的版本，需要手动覆盖安装。请先备份个人配置。
-- 正式发布复用下方 macOS 发布流程中的 Tauri 公私钥。匹配版本标签的 Release 工作流将 Windows 安装包、独立签名、`latest-windows.json` 与 `SHA256SUMS-windows` 附加到同一份草稿。发布前确认 Windows 附件上传成功，macOS 仍使用 `latest.json`。Tauri 更新签名和 Windows Authenticode 代码签名相互独立，目前未配置 Authenticode。
+- Windows 正式更新使用独立的 Tauri 签名密钥。GitHub Actions 变量为 `CLASH_WAY_WINDOWS_UPDATER_PUBKEY`，Secrets 为 `WINDOWS_TAURI_SIGNING_PRIVATE_KEY` 和 `WINDOWS_TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。本地构建 Windows 时将对应公钥内容传入 `CLASH_WAY_UPDATER_PUBKEY`。私钥和密码需要分别备份，切勿提交到仓库。
+- 匹配版本标签的 Release 工作流将 Windows 安装包、独立签名、`latest-windows.json` 与 `SHA256SUMS-windows` 附加到同一份草稿。发布前确认 Windows 附件上传成功，macOS 仍使用 `latest.json`。Tauri 更新签名和 Windows Authenticode 代码签名相互独立，目前未配置 Authenticode。
 
 ### Windows 开发与构建
 
